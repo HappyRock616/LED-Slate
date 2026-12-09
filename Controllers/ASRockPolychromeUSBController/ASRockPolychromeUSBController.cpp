@@ -10,6 +10,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include <algorithm>
 #include <cstring>
 #include "ASRockPolychromeUSBController.h"
 #include "dmiinfo.h"
@@ -266,29 +267,90 @@ void PolychromeUSBController::WriteAllZones
     const std::vector<zone>&                zones
     )
 {
+    std::vector<unsigned char> combined_leds_rgb = BuildDirectFrame(GetPolychromeDevices(), zones);
+    const std::size_t          slots             = combined_leds_rgb.size() / 3;
+    SendDirectFrame(combined_leds_rgb, slots);
+}
+
+std::vector<unsigned char> PolychromeUSBController::BuildDirectFrame
+    (
+    const std::vector<PolychromeDeviceInfo>&    devices,
+    const std::vector<zone>&                    zones
+    )
+{
+    /*-----------------------------------------------------*\
+    | LED Slate: build the frame in the layout the firmware |
+    | expects (the one SignalRGB streams without flashing): |
+    |   RGB headers, ARGB 1 and ARGB 2 (80 slots each, even |
+    |   when shorter or absent), PCH, IO cover, PCB, then   |
+    |   ARGB 3 / audio.                                      |
+    | Upstream packed zones back to back, declared 255 LEDs |
+    | and sent a short frame, so the board only showed      |
+    | some frames: the lights blinked instead of moving.    |
+    \*-----------------------------------------------------*/
+    const std::size_t ARGB_SLOTS   = 80;
+    const std::size_t FRAME_SLOTS  = 303;              // 54 + 15 * 57 bytes
+
     std::vector<unsigned char> combined_leds_rgb;
-    std::size_t max_led_count = 0;
-    for(std::size_t zone_idx = 0; zone_idx < zones.size(); zone_idx++){
-        PolychromeDeviceInfo device_info = GetPolychromeDevices()[zone_idx];
-
-        for(std::size_t led_idx = 0; led_idx < zones[zone_idx].leds_count; led_idx++)
+    auto find_zone = [&](unsigned char type) -> int
+    {
+        for(std::size_t i = 0; i < zones.size() && i < devices.size(); i++)
         {
-            if(device_info.rgswap)
+            if(devices[i].zone_type == type)
             {
-                combined_leds_rgb.push_back(RGBGetRValue(zones[zone_idx].colors[led_idx]));
-                combined_leds_rgb.push_back(RGBGetGValue(zones[zone_idx].colors[led_idx]));
+                return (int)i;
             }
-            else
-            {
-                combined_leds_rgb.push_back(RGBGetGValue(zones[zone_idx].colors[led_idx]));
-                combined_leds_rgb.push_back(RGBGetRValue(zones[zone_idx].colors[led_idx]));
-            }
-            combined_leds_rgb.push_back(RGBGetBValue(zones[zone_idx].colors[led_idx]));
         }
-        max_led_count += zones[zone_idx].leds_max;
+        return -1;
+    };
+    auto push_zone = [&](unsigned char type, std::size_t min_slots)
+    {
+        int         z     = find_zone(type);
+        std::size_t start = combined_leds_rgb.size();
+        if(z >= 0)
+        {
+            for(std::size_t led_idx = 0; led_idx < zones[z].leds_count; led_idx++)
+            {
+                RGBColor c = zones[z].colors[led_idx];
+                combined_leds_rgb.push_back(devices[z].rgswap ? RGBGetRValue(c) : RGBGetGValue(c));
+                combined_leds_rgb.push_back(devices[z].rgswap ? RGBGetGValue(c) : RGBGetRValue(c));
+                combined_leds_rgb.push_back(RGBGetBValue(c));
+            }
+        }
+        if(combined_leds_rgb.size() < start + min_slots * 3)
+        {
+            combined_leds_rgb.resize(start + min_slots * 3, 0);
+        }
+    };
+    push_zone(POLYCHROME_USB_ZONE_RGB1,    0);
+    push_zone(POLYCHROME_USB_ZONE_RGB2,    0);
+    push_zone(POLYCHROME_USB_ZONE_ARGB1,   ARGB_SLOTS);
+    push_zone(POLYCHROME_USB_ZONE_ARGB2,   ARGB_SLOTS);
+    push_zone(POLYCHROME_USB_ZONE_PCH,     0);
+    push_zone(POLYCHROME_USB_ZONE_IOCOVER, 0);
+    push_zone(POLYCHROME_USB_ZONE_PCB,     0);
+    {
+        int z = find_zone(POLYCHROME_USB_ZONE_AUDIO);
+        push_zone(POLYCHROME_USB_ZONE_AUDIO, (z >= 0 && devices[z].device_type == PolychromeDeviceType::ADDRESSABLE) ? ARGB_SLOTS : 0);
     }
-    combined_leds_rgb.resize((max_led_count + 8) * 3, 0);
 
+    /*-----------------------------------------------------*\
+    | Always whole packets: one first chunk (54 bytes) and  |
+    | at least 15 more (57 bytes), total slots declared in  |
+    | bytes 7-8 of the first chunk                          |
+    \*-----------------------------------------------------*/
+    std::size_t slots = (std::max)(FRAME_SLOTS, (combined_leds_rgb.size() + 2) / 3);
+    std::size_t bytes = 54 + ((slots * 3 - 54 + 56) / 57) * 57;
+    combined_leds_rgb.resize(bytes, 0);                 // 909 bytes = 303 slots on every board seen so far
+    return combined_leds_rgb;
+}
+
+void PolychromeUSBController::SendDirectFrame
+    (
+    const std::vector<unsigned char>&   combined_leds_rgb,
+    std::size_t                         slots
+    )
+{
     unsigned char usb_buf[65];
     /*-----------------------------------------------------*\
     | Zero out buffer                                       |
@@ -301,7 +363,8 @@ void PolychromeUSBController::WriteAllZones
     usb_buf[0x01] = POLYCHROME_USB_SET_ZONE;
     usb_buf[0x03] = 0xFF;
     usb_buf[0x04] = POLYCHROME_USB_INITIAL_CHUNK;
-    usb_buf[0x07] = 0xFF;
+    usb_buf[0x07] = (unsigned char)(slots & 0xFF);
+    usb_buf[0x08] = (unsigned char)((slots >> 8) & 0xFF);
     usb_buf[0x40] = 0x65;
 
     std::size_t initial_led_offset = 9;

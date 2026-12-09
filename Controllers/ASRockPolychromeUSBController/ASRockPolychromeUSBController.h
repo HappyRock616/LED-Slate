@@ -128,6 +128,21 @@ public:
                                                     const std::vector<zone> &zones
                                                     );
 
+    /*-----------------------------------------------------*\
+    | LED Slate: the Direct-mode frame, separate so the     |
+    | self-test can check it without the hardware           |
+    \*-----------------------------------------------------*/
+    static std::vector<unsigned char>           BuildDirectFrame
+                                                    (
+                                                    const std::vector<PolychromeDeviceInfo>& devices,
+                                                    const std::vector<zone>& zones
+                                                    );
+    void                                        SendDirectFrame
+                                                    (
+                                                    const std::vector<unsigned char>& frame,
+                                                    std::size_t slots
+                                                    );
+
     void                                        WriteHeader
                                                     (
                                                     unsigned char   cfg,

@@ -108,6 +108,7 @@ private:
         std::vector<float>  x;
         std::vector<float>  y;
         std::vector<float>  seed;
+        std::vector<unsigned int> last;             // last frame sent as RGBColor (skip repeats)
         bool                engaged      = false;   // Direct mode sent since Resume
         bool                warned_mode  = false;   // logged "left Direct mode" once
     };

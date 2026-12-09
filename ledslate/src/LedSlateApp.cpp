@@ -29,6 +29,62 @@
 #include "ResourceManager.h"
 #include "LogManager.h"
 #include "RGBController_Debug.h"
+#include "ASRockPolychromeUSBController.h"
+
+/*---------------------------------------------------------*\
+| Self-test: the ASRock Polychrome USB Direct frame for a   |
+| board laid out like an X570S PG Riptide (2 RGB headers,   |
+| 2 ARGB headers with short chains, a 3-LED PCH with R/G    |
+| swapped). Returns what is wrong, empty when right         |
+\*---------------------------------------------------------*/
+static QString CheckAsrockFrame()
+{
+    std::vector<PolychromeDeviceInfo> devs = {
+        { 0, 1,  POLYCHROME_USB_ZONE_RGB1,  false, PolychromeDeviceType::FIXED },
+        { 1, 1,  POLYCHROME_USB_ZONE_RGB2,  false, PolychromeDeviceType::FIXED },
+        { 2, 80, POLYCHROME_USB_ZONE_ARGB1, false, PolychromeDeviceType::ADDRESSABLE },
+        { 3, 80, POLYCHROME_USB_ZONE_ARGB2, false, PolychromeDeviceType::ADDRESSABLE },
+        { 4, 3,  POLYCHROME_USB_ZONE_PCH,   true,  PolychromeDeviceType::FIXED },
+    };
+    const unsigned int counts[] = { 1, 1, 24, 30, 3 };
+    std::vector<RGBColor> colors;
+    for(int z = 0; z < 5; z++)
+    {
+        for(unsigned int i = 0; i < counts[z]; i++)
+        {
+            colors.push_back(ToRGBColor(10 * (z + 1), 100 + i, 200));   // R = zone, G = LED, B = 200
+        }
+    }
+    std::vector<zone> zones(5);
+    unsigned int at = 0;
+    for(int z = 0; z < 5; z++)
+    {
+        zones[z].colors     = colors.data() + at;
+        zones[z].leds_count = counts[z];
+        at += counts[z];
+    }
+    std::vector<unsigned char> f = PolychromeUSBController::BuildDirectFrame(devs, zones);
+
+    auto rgb_at = [&](std::size_t slot, bool swap) { return swap ? QString("%1,%2,%3").arg(f[slot * 3]).arg(f[slot * 3 + 1]).arg(f[slot * 3 + 2])
+                                                                 : QString("%1,%2,%3").arg(f[slot * 3 + 1]).arg(f[slot * 3]).arg(f[slot * 3 + 2]); };
+    QStringList bad;
+    if(f.size() != 909)                                           bad << QString("frame is %1 bytes, expected 909 (16 packets, 303 slots)").arg(f.size());
+    else
+    {
+        if(rgb_at(0, false)       != "10,100,200")                bad << "RGB header 1 not in slot 0";
+        if(rgb_at(1, false)       != "20,100,200")                bad << "RGB header 2 not in slot 1";
+        if(rgb_at(2, false)       != "30,100,200")                bad << "ARGB 1 does not start at slot 2";
+        if(rgb_at(2 + 23, false)  != "30,123,200")                bad << "ARGB 1 last LED misplaced";
+        if(rgb_at(2 + 24, false)  != "0,0,0")                     bad << "ARGB 1 padding not blank";
+        if(rgb_at(82, false)      != "40,100,200")                bad << "ARGB 2 does not start at slot 82 (80 slots per header)";
+        if(rgb_at(162, true)      != "50,100,200")                bad << "PCH does not start at slot 162, or its R/G swap is lost";
+        for(std::size_t i = 165 * 3; i < f.size() && bad.isEmpty(); i++)
+        {
+            if(f[i] != 0) bad << QString("byte %1 after the last zone is not blank").arg(i);
+        }
+    }
+    return bad.join("; ");
+}
 
 /*---------------------------------------------------------*\
 | Qt GUI's mouse injection, the one Qt Test uses            |
@@ -253,6 +309,12 @@ void LedSlateApp::RunSelfTest()
     {
         qWarning("Self-test %s", qPrintable(e));
     }
+    const QString asrock = CheckAsrockFrame();
+    if(!asrock.isEmpty())
+    {
+        qWarning("Self-test ASRock frame: %s", qPrintable(asrock));
+    }
+    Diagnostics::Log(QString("Self-test ASRock Direct frame: %1").arg(asrock.isEmpty() ? "OK (909 bytes, 303 slots, 80 per ARGB header)" : asrock));
 
     auto index = std::make_shared<int>(0);
     auto timer = new QTimer(this);

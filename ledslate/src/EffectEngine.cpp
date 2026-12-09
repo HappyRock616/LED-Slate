@@ -351,6 +351,7 @@ void EffectEngine::ApplyHardwareModes()
                 Diagnostics::Log(QString("Engine: %1 -> Direct (per-LED from this PC)").arg(QString::fromStdString(c->GetName())));
             }
             d.engaged     = true;
+            d.last.clear();                         // first frame always goes out
             d.warned_mode = false;
             if(!on || fx == "static")
             {
@@ -607,6 +608,25 @@ void EffectEngine::Run()
                     }
 
                     c->SetColor(l, Scale(col, k * bright));
+                }
+
+                /*-----------------------------------------*\
+                | Only send frames that changed: slow       |
+                | effects and still parts cost nothing      |
+                \*-----------------------------------------*/
+                bool same = d.last.size() == n;
+                for(unsigned int l = 0; same && l < n; l++)
+                {
+                    same = c->GetColor(l) == d.last[l];
+                }
+                if(same)
+                {
+                    continue;
+                }
+                d.last.resize(n);
+                for(unsigned int l = 0; l < n; l++)
+                {
+                    d.last[l] = c->GetColor(l);
                 }
                 c->UpdateLEDs();
                 stream_count++;
