@@ -696,26 +696,30 @@ void LedSlateApp::RunSelfTest()
             }
 
             /*---------------------------------------------*\
-            | Speed scale: the slow end must be really slow |
-            | (a chase loop takes minutes), the top fast    |
+            | Speed scale: the chaser's pattern (9 LEDs for |
+            | 3 colours) must take half a minute+ to pass   |
+            | one LED at the slow end, under a second at    |
+            | the top                                       |
             \*---------------------------------------------*/
-            const float loop_slowest = 1.0f / (EffectEngine::SpeedFactor(0) * 0.5f);
-            const float loop_fastest = 1.0f / (EffectEngine::SpeedFactor(100) * 0.5f);
+            auto cycle = [](int s) { return 9.0f / (EffectEngine::SpeedFactor(s) * 30.0f); };
+            const float loop_slowest = cycle(0);
+            const float loop_fastest = cycle(100);
             bool rising = true;
             for(int s = 1; s <= 100; s++)
             {
                 rising = rising && EffectEngine::SpeedFactor(s) > EffectEngine::SpeedFactor(s - 1);
             }
-            if(loop_slowest < 120.0f || loop_fastest > 3.0f || !rising)
+            if(loop_slowest < 30.0f || loop_fastest > 1.0f || !rising)
             {
-                qWarning("Self-test speed scale: a chase loop takes %.0f s at speed 0 and %.1f s at 100 (want 120 s+ and 3 s or less), rising %d", loop_slowest, loop_fastest, rising);
+                qWarning("Self-test speed scale: one colour cycle at an LED takes %.0f s at speed 0 and %.1f s at 100 (want 30 s+ and 1 s or less), rising %d", loop_slowest, loop_fastest, rising);
             }
-            Diagnostics::Log(QString("Self-test speed scale: chase loop %1 s at speed 0, %2 s at 6, %3 s at 50, %4 s at 100; %5 unused LED slots")
-                                 .arg(loop_slowest, 0, 'f', 0).arg(1.0f / (EffectEngine::SpeedFactor(6) * 0.5f), 0, 'f', 0)
-                                 .arg(1.0f / (EffectEngine::SpeedFactor(50) * 0.5f), 0, 'f', 0).arg(loop_fastest, 0, 'f', 1).arg(unused));
+            Diagnostics::Log(QString("Self-test speed scale: chaser colour cycle at an LED %1 s at speed 0, %2 s at 40, %3 s at 50, %4 s at 100; %5 unused LED slots")
+                                 .arg(loop_slowest, 0, 'f', 0).arg(cycle(40), 0, 'f', 1)
+                                 .arg(cycle(50), 0, 'f', 1).arg(loop_fastest, 0, 'f', 2).arg(unused));
 
             const int     before  = fx->ModeApplyCount();
             Diagnostics::Log("Self-test engine phase: PC effect (chase) for 6 s");
+            fx->setColors(QVariantList{ "#FF0000", "#00C850", "#FFFFFF" });
             fx->setEffect("chase");
             fx->setSpeed(100);
             fx->setRunOnPc(true);
@@ -726,7 +730,12 @@ void LedSlateApp::RunSelfTest()
                 {
                     qWarning("Self-test: %d LED slot(s) past the parts' real LEDs were lit during the chase", lit);
                 }
-                Diagnostics::Log(QString("Self-test chase: %1 unused slot(s) lit (expected 0)").arg(lit));
+                const int hues = fx->ChaseColourCount();
+                if(hues != 3)
+                {
+                    qWarning("Self-test chaser: a header with 9+ LEDs showed %d colour(s), expected red, green and white", hues);
+                }
+                Diagnostics::Log(QString("Self-test chase: %1 unused slot(s) lit (expected 0), fewest colours on a header %2 (expected 3)").arg(lit).arg(hues));
                 int pc_switches = fx->ModeApplyCount() - before;
                 if(pc_switches > devices)
                 {

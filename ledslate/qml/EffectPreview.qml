@@ -42,10 +42,13 @@ Rectangle {
                 else if (prev.effect === "wave") c = prev.sample(u * 0.8 - t * 0.35);
                 else if (prev.effect === "spectrum") c = Qt.hsva((t * 0.15) % 1, 0.95, 1, 1);
                 else if (prev.effect === "chase") {
-                    var head = ((t * 0.5) % 1) * n, d = head - i; if (d < 0) d += n;
-                    var tail = Math.max(3, n * 0.4);
-                    k = d < tail ? Math.pow(1 - d / tail, 1.6) : 0.06;
-                    c = prev.sample(u);
+                    // Same as the hardware: blocks of 3 LEDs per colour, marching along
+                    var pc = prev.colors && prev.colors.length ? prev.colors : ["#FFFFFF"];
+                    var blk = n >= 3 * pc.length ? 3 : 1, per = blk * pc.length;
+                    var p = (i - t * 2) % per; if (p < 0) p += per;
+                    var bi = Math.min(pc.length - 1, Math.floor(p / blk));
+                    k = 0.5 + 0.5 * (p - bi * blk) / blk;
+                    c = Qt.color(pc[bi]);
                 }
                 else if (prev.effect === "stars") {
                     var s = Math.sin(i * 12.9898 + Math.floor(t * 3 + i) * 78.233) * 43758.5;

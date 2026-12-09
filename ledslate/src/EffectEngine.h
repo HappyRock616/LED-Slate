@@ -90,6 +90,7 @@ public:
     int              LayoutSegmentCount();               // parts placed (a header on 3 parts = 3)
     int              UnusedLedCount();                   // slots past the parts' real LEDs
     int              DarkSlotErrors();                   // unused slots that are lit (should be 0)
+    int              ChaseColourCount();                 // fewest distinct colours on any header with 9+ lit LEDs (self-test)
     static constexpr float CASE_ASPECT = 1.25f;          // case width / height, shared with CaseSetup.qml
 
     /*-----------------------------------------------------*\
@@ -124,6 +125,7 @@ private:
         std::vector<float>  seed;
         std::vector<unsigned int> last;             // last frame sent as RGBColor (skip repeats)
         std::vector<float>  chain;                  // 0..1 along the LED's header (its real LEDs)
+        std::vector<float>  idx;                    // LED number within its header (0, 1, 2 ...)
         std::vector<unsigned char> used;            // 0 = slot past the header's real LEDs: kept dark
         std::vector<unsigned char> swap;            // 1 = this LED's header has red and green swapped
         bool                engaged      = false;   // Direct mode sent since Resume
@@ -143,9 +145,9 @@ public:
     static QStringList SelfCheckPalettes();   // empty = OK
     /*-----------------------------------------------------*\
     | Speed slider 0..100 -> effect rate, exponential so    |
-    | the low end is very slow: a chase loop around its     |
-    | header takes about 4 min at 0, 50 s at 30, 18 s at    |
-    | 50 and about 1 s at 100                               |
+    | the low end is very slow: the chaser moves 0.24 LEDs  |
+    | a second at 0, 2 at 40, 5 at 60 and 48 at 100 (rate   |
+    | = SpeedFactor x 30 LEDs/s)                            |
     \*-----------------------------------------------------*/
     static float    SpeedFactor(int speed) { return 0.008f * std::pow(200.0f, (float)std::clamp(speed, 0, 100) / 100.0f); }
 
@@ -166,7 +168,7 @@ private:
     void            ParamsChanged();
     QColor          Sample(const std::vector<QColor>& palette, float t) const;      // looping blend (waves)
 public:
-    static QColor   SampleBands(const std::vector<QColor>& palette, float u);     // 0..1 along a chain: one band per colour, no loop back
+    static QColor   ChaseColor(const std::vector<QColor>& palette, float pos, float* k);  // pos = LED number minus the run offset; blocks of 3 LEDs per colour, repeating
 private:
 
     DeviceModel*        model;

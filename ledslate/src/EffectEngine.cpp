@@ -10,6 +10,7 @@
 #include "DeviceModel.h"
 
 #include <QMetaObject>
+#include <QSet>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -242,35 +243,31 @@ QColor EffectEngine::Sample(const std::vector<QColor>& pal, float t) const
 }
 
 /*---------------------------------------------------------*\
-| Along a chain: each colour holds its own band, with a     |
-| short soft edge into the next. The last band never fades  |
-| back into the first (white into red read as pale pink)    |
+| Chaser: blocks of 3 LEDs per colour (red red red, green   |
+| green green, white white white, red ...) marching along   |
+| each header. The pattern repeats every few LEDs, so every |
+| fan shows all its colours whatever its real LED count,    |
+| on a hub or chained, with no setup. Pure colours only (no |
+| blends), each block brightest at its leading LED          |
 \*---------------------------------------------------------*/
-QColor EffectEngine::SampleBands(const std::vector<QColor>& pal, float u)
+static const int CHASE_BLOCK = 3;
+
+QColor EffectEngine::ChaseColor(const std::vector<QColor>& pal, float pos, float* k)
 {
-    const int n = (int)pal.size();
-    if(n == 0)
+    const int   n      = std::max(1, (int)pal.size());
+    const float period = (float)(CHASE_BLOCK * n);
+    float p = std::fmod(pos, period);
+    if(p < 0.0f)
     {
-        return QColor(Qt::white);
+        p += period;
     }
-    if(n == 1)
+    const int   i = std::min(n - 1, (int)(p / (float)CHASE_BLOCK));
+    const float w = (p - (float)(i * CHASE_BLOCK)) / (float)CHASE_BLOCK;   // 0..1 in the block, 1 = leading LED
+    if(k)
     {
-        return pal[0];
+        *k = 0.5f + 0.5f * w;
     }
-    const float pos  = std::clamp(u, 0.0f, 0.9999f) * (float)n;
-    const int   i    = std::min(n - 1, (int)pos);
-    const float f    = pos - (float)i;
-    const float edge = 0.8f;
-    if(i == n - 1 || f < edge)
-    {
-        return pal[i];
-    }
-    const float k = (f - edge) / (1.0f - edge);
-    const QColor& a = pal[i];
-    const QColor& b = pal[i + 1];
-    return QColor::fromRgbF(a.redF()   + (b.redF()   - a.redF())   * k,
-                            a.greenF() + (b.greenF() - a.greenF()) * k,
-                            a.blueF()  + (b.blueF()  - a.blueF())  * k);
+    return pal.empty() ? QColor(Qt::white) : pal[i];
 }
 
 static RGBColor Scale(const QColor& c, float k)
@@ -598,7 +595,6 @@ void EffectEngine::Run()
                     }
                     const float x  = d.x[l];
                     const float y  = d.y[l];
-                    const float ch = l < d.chain.size() ? d.chain[l] : 0.0f;
                     QColor col;
                     float  k = 1.0f;
 
@@ -623,19 +619,8 @@ void EffectEngine::Run()
                     }
                     else if(fx == "chase")
                     {
-                        /*---------------------------------*\
-                        | A comet along each header's chain |
-                        | (through its parts in order), the |
-                        | palette spread along the chain    |
-                        \*---------------------------------*/
-                        float dist = Fract(t * sp * 0.5f) - ch;
-                        if(dist < 0.0f)
-                        {
-                            dist += 1.0f;
-                        }
-                        const float tail = 0.3f;
-                        k   = dist < tail ? std::pow(1.0f - dist / tail, 1.6f) : 0.05f;
-                        col = SampleBands(pal, ch);
+                        const float led = l < d.idx.size() ? d.idx[l] : (float)l;
+                        col = ChaseColor(pal, led - t * sp * 30.0f, &k);
                     }
                     else if(fx == "stars")
                     {
@@ -743,21 +728,37 @@ QStringList EffectEngine::SelfCheckPalettes()
     }
 
     /*-----------------------------------------------------*\
-    | Chase colours along a chain: red, green, white bands, |
-    | and the end of the chain is white, not pink           |
+    | Chaser: LEDs 0-8 read red x3, green x3, white x3 and  |
+    | repeat; a short fan (any 3+ LEDs over time, any 8 at  |
+    | once) shows every colour; one LED cycles through all  |
+    | colours as the pattern moves; only pure palette       |
+    | colours, never a blend                                |
     \*-----------------------------------------------------*/
     const std::vector<QColor> rgw = { QColor("#FF0000"), QColor("#00FF00"), QColor("#FFFFFF") };
-    const struct { float u; const char* want; } bands[] =
+    const char* want[] = { "#ff0000", "#ff0000", "#ff0000", "#00ff00", "#00ff00", "#00ff00", "#ffffff", "#ffffff", "#ffffff", "#ff0000" };
+    for(int l = 0; l < 10; l++)
     {
-        { 0.00f, "#ff0000" }, { 0.20f, "#ff0000" }, { 0.40f, "#00ff00" }, { 0.60f, "#00ff00" },
-        { 0.70f, "#ffffff" }, { 0.99f, "#ffffff" }, { 1.00f, "#ffffff" },
-    };
-    for(const auto& b : bands)
-    {
-        QString got = SampleBands(rgw, b.u).name();
-        if(got != b.want)
+        float k = 0.0f;
+        QString got = ChaseColor(rgw, (float)l, &k).name();
+        if(got != want[l] || k < 0.5f || k > 1.0f)
         {
-            errors.append(QString("chase bands: at %1 along the chain got %2, expected %3").arg(b.u).arg(got, b.want));
+            errors.append(QString("chaser: LED %1 got %2 at brightness %3, expected %4").arg(l).arg(got).arg(k).arg(want[l]));
+        }
+    }
+    for(int fan = 3; fan <= 24; fan++)
+    {
+        QSet<QString> at_once, over_time;
+        for(int l = 0; l < fan; l++)
+        {
+            at_once.insert(ChaseColor(rgw, (float)l - 1.7f, nullptr).name());
+        }
+        for(int s = 0; s < 90; s++)
+        {
+            over_time.insert(ChaseColor(rgw, (float)(fan - 1) - (float)s * 0.1f, nullptr).name());
+        }
+        if(over_time.size() != 3 || (fan >= 8 && at_once.size() != 3))
+        {
+            errors.append(QString("chaser: a %1-LED fan shows %2 colour(s) at once and %3 over time, expected 3").arg(fan).arg(at_once.size()).arg(over_time.size()));
         }
     }
     return errors;
@@ -782,6 +783,7 @@ void EffectEngine::BuildPositions(Device& d)
     const QString  key = DeviceModel::Key(c);
     const unsigned int total = (unsigned int)d.x.size();
     d.chain.assign(total, 0.0f);
+    d.idx.assign(total, 0.0f);
     d.used.assign(total, 1);
     d.swap.assign(total, 0);
     for(unsigned int z = 0; z < c->GetZoneCount(); z++)
@@ -822,6 +824,7 @@ void EffectEngine::BuildPositions(Device& d)
         {
             d.used[start + i]  = i < covered ? 1 : 0;
             d.chain[start + i] = covered > 0 ? (float)i / (float)covered : 0.0f;
+            d.idx[start + i]   = (float)i;
         }
 
         if(!entry.isValid())
@@ -987,6 +990,49 @@ int EffectEngine::DarkSlotErrors()
         }
     }
     return n;
+}
+
+/*---------------------------------------------------------*\
+| Self-test: what the hardware really gets. Per header with |
+| 9+ real LEDs, the distinct colours (brightness taken out) |
+| on its LEDs; the smallest count over all headers          |
+\*---------------------------------------------------------*/
+int EffectEngine::ChaseColourCount()
+{
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    int fewest = -1;
+    for(const Device& d : devices)
+    {
+        RGBController* c = d.controller;
+        for(unsigned int z = 0; z < c->GetZoneCount(); z++)
+        {
+            const unsigned int start = c->GetZoneStartIndex(z);
+            const unsigned int count = c->GetZoneLEDsCount(z);
+            QSet<unsigned int> seen;
+            unsigned int real = 0;
+            for(unsigned int i = 0; i < count && start + i < d.used.size(); i++)
+            {
+                if(!d.used[start + i])
+                {
+                    continue;
+                }
+                real++;
+                RGBColor col = c->GetColor(start + i);
+                int r = RGBGetRValue(col), g = RGBGetGValue(col), b = RGBGetBValue(col);
+                int m = std::max({ r, g, b });
+                if(m == 0)
+                {
+                    continue;
+                }
+                seen.insert(((r * 4 / (m + 1)) << 4) | ((g * 4 / (m + 1)) << 2) | (b * 4 / (m + 1)));
+            }
+            if(real >= 9 && (fewest < 0 || (int)seen.size() < fewest))
+            {
+                fewest = (int)seen.size();
+            }
+        }
+    }
+    return fewest;
 }
 
 int EffectEngine::LayoutSegmentCount()
