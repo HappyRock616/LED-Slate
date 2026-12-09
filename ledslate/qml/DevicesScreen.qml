@@ -357,6 +357,45 @@ Item {
                         text: "Each header glows in its colour on your PC while this page is open. Drag it onto every part that glows in that colour: one header can light several parts."
                         color: Theme.tx2; font.family: Theme.font; font.pixelSize: 11
                     }
+
+                    // colour check: every header red, then green, then blue
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: checkCol.implicitHeight + 20
+                        radius: 10
+                        color: CaseSetup.checkColor !== "" ? "#22252C" : "transparent"
+                        border.width: 1; border.color: CaseSetup.checkColor !== "" ? CaseSetup.checkColor : Theme.line
+                        ColumnLayout {
+                            id: checkCol
+                            x: 10; y: 10; width: parent.width - 20
+                            spacing: 6
+                            RowLayout {
+                                Layout.fillWidth: true
+                                GhostButton {
+                                    objectName: "colorCheckButton"
+                                    text: CaseSetup.checkColor !== "" ? "Stop" : "Check colours"
+                                    onClicked: CaseSetup.checkColor !== "" ? CaseSetup.stopColorCheck() : CaseSetup.startColorCheck()
+                                }
+                                Rectangle {
+                                    visible: CaseSetup.checkColor !== ""
+                                    width: 18; height: 18; radius: 9; color: CaseSetup.checkColor
+                                }
+                                Text {
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                    text: CaseSetup.checkColor !== "" && CaseSetup.checkStep >= 0 && CaseSetup.checkStep < 3
+                                          ? "Every light should be " + CaseSetup.checkColors[CaseSetup.checkStep].name.toUpperCase() + " now (" + (CaseSetup.checkStep + 1) + " of 3)"
+                                          : "Lights every header red, then green, then blue."
+                                    color: CaseSetup.checkColor !== "" ? Theme.tx : Theme.tx2; font.family: Theme.font; font.pixelSize: 11
+                                    font.weight: CaseSetup.checkColor !== "" ? Font.DemiBold : Font.Normal
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true; wrapMode: Text.WordWrap
+                                text: "If a header shows green when the rest are red (or red when they're green), press its R/G button to swap its red and green."
+                                color: Theme.tx2; font.family: Theme.font; font.pixelSize: 11
+                            }
+                        }
+                    }
                     Repeater {
                         model: CaseSetup.headers
                         ColumnLayout {
@@ -389,7 +428,7 @@ Item {
                                 }
                                 ColumnLayout {
                                     x: 44; anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width - 52
+                                    width: parent.width - 52 - 44
                                     spacing: 0
                                     Text { text: hrow.modelData.zone; color: Theme.tx; font.family: Theme.font; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
                                     Text {
@@ -414,6 +453,25 @@ Item {
                                     key: hrow.modelData.key
                                     tint: hrow.modelData.color
                                     label: hrow.modelData.zone
+                                }
+                                // red/green order for this header (after the drag area, so it gets the click)
+                                Rectangle {
+                                    id: swapBtn
+                                    objectName: "swap_" + hrow.index
+                                    readonly property bool on: { CaseSetup.revision; return CaseSetup.isSwapped(hrow.modelData.key) }
+                                    anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                                    width: 38; height: 22; radius: 11
+                                    color: on ? Theme.pri : (swapMouse.containsMouse ? "#2A2E36" : "#22252C")
+                                    border.width: 1; border.color: on ? Theme.pri : "#3A404C"
+                                    Text {
+                                        anchors.centerIn: parent; text: "R/G"
+                                        color: swapBtn.on ? "#0E0F12" : "#C9C7C0"; font.family: Theme.font; font.pixelSize: 10; font.weight: Font.DemiBold
+                                    }
+                                    MouseArea {
+                                        id: swapMouse
+                                        anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: CaseSetup.toggleSwap(hrow.modelData.key)
+                                    }
                                 }
                             }
                         }

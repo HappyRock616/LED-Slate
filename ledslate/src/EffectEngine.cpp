@@ -387,7 +387,10 @@ void EffectEngine::ApplyHardwareModes()
             d.warned_mode = false;
             if(!on || fx == "static")
             {
-                c->SetAllColors(on ? Scale(pal[0], bright) : ToRGBColor(0, 0, 0));
+                for(unsigned int l = 0; l < c->GetLEDCount(); l++)
+                {
+                    c->SetColor(l, Out(d, l, on && (l >= d.used.size() || d.used[l]) ? Scale(pal[0], bright) : ToRGBColor(0, 0, 0)));
+                }
                 c->UpdateLEDs();
             }
             int row = d.row;
@@ -505,7 +508,7 @@ void EffectEngine::ApplyHardwareModes()
                     unsigned int count = c->GetZoneLEDsCount(z);
                     for(unsigned int l = 0; l < count; l++)
                     {
-                        c->SetColor(start + l, Scale(pal[(z + l) % pal.size()], k));
+                        c->SetColor(start + l, Out(d, start + l, Scale(pal[(z + l) % pal.size()], k)));
                     }
                 }
             }
@@ -649,7 +652,7 @@ void EffectEngine::Run()
                         col = pal[0];
                     }
 
-                    c->SetColor(l, Scale(col, k * bright));
+                    c->SetColor(l, Out(d, l, Scale(col, k * bright)));
                 }
 
                 /*-----------------------------------------*\
@@ -780,10 +783,18 @@ void EffectEngine::BuildPositions(Device& d)
     const unsigned int total = (unsigned int)d.x.size();
     d.chain.assign(total, 0.0f);
     d.used.assign(total, 1);
+    d.swap.assign(total, 0);
     for(unsigned int z = 0; z < c->GetZoneCount(); z++)
     {
         unsigned int start = c->GetZoneStartIndex(z);
         unsigned int count = c->GetZoneLEDsCount(z);
+        if(swap_map.value(key + "/" + QString::number(z)).toBool())
+        {
+            for(unsigned int i = 0; i < count && start + i < total; i++)
+            {
+                d.swap[start + i] = 1;
+            }
+        }
 
         /*-------------------------------------------------*\
         | Chain position 0..1 along the header, so effects  |
@@ -914,6 +925,35 @@ int EffectEngine::LayoutShapeCount(const QString& shape)
     return n;
 }
 
+void EffectEngine::setColorOrder(const QVariantMap& swap_rg)
+{
+    {
+        std::lock_guard<std::mutex> lock(devices_mutex);
+        swap_map = swap_rg;
+        for(Device& d : devices)
+        {
+            BuildPositions(d);
+            d.last.clear();                             // resend, the bytes change
+        }
+    }
+    Diagnostics::Log(QString("Colour order: red/green swapped on %1 header(s)").arg(swap_rg.size()));
+    hw_dirty = true;
+}
+
+int EffectEngine::SwappedLedCount()
+{
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    int n = 0;
+    for(const Device& d : devices)
+    {
+        for(unsigned char s : d.swap)
+        {
+            n += s ? 1 : 0;
+        }
+    }
+    return n;
+}
+
 int EffectEngine::UnusedLedCount()
 {
     std::lock_guard<std::mutex> lock(devices_mutex);
@@ -992,16 +1032,19 @@ void EffectEngine::ApplyIdentify(const QVariantMap& colors)
         };
 
         /*-------------------------------------------------*\
-        | Static with per-LED colours is calm on every      |
-        | device; Direct is sent once (no stream) for       |
-        | devices without it; one-colour Static last        |
+        | Direct, sent once (no stream): the same colour    |
+        | path as the PC effects, so the colours shown here |
+        | are the ones effects use. (ASRock Static took a   |
+        | different path, where the board's own red/green   |
+        | swap could apply twice.) Then Static per-LED,     |
+        | then one-colour Static                            |
         \*-------------------------------------------------*/
-        int  mode    = FindMode(c, { "Static" });
-        bool per_led = mode >= 0 && (c->GetModeFlags(mode) & MODE_FLAG_HAS_PER_LED_COLOR);
-        if(!per_led && d.direct_mode >= 0)
+        int  mode    = d.direct_mode;
+        bool per_led = mode >= 0;
+        if(!per_led)
         {
-            mode    = d.direct_mode;
-            per_led = true;
+            mode    = FindMode(c, { "Static" });
+            per_led = mode >= 0 && (c->GetModeFlags(mode) & MODE_FLAG_HAS_PER_LED_COLOR);
         }
         if(mode < 0)
         {
@@ -1042,7 +1085,7 @@ void EffectEngine::ApplyIdentify(const QVariantMap& colors)
                 RGBColor     color = Scale(zone_color(z), 1.0f);
                 for(unsigned int l = 0; l < count; l++)
                 {
-                    c->SetColor(start + l, color);
+                    c->SetColor(start + l, Out(d, start + l, color));
                 }
             }
             c->UpdateLEDs();

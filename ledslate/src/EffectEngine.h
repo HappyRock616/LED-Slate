@@ -15,6 +15,7 @@
 #include <QColor>
 #include <QObject>
 #include <QVariantList>
+#include "RGBController.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -94,11 +95,20 @@ public:
     /*-----------------------------------------------------*\
     | Identify mode (Devices tab): every zone shows its own |
     | constant colour, "<deviceKey>/<zone>" -> "#rrggbb",   |
-    | using the device's Static mode where it has one, so   |
-    | nothing streams or flashes                            |
+    | sent once in Direct mode (the same colour path as the |
+    | PC effects, so what shows here is what effects use),  |
+    | else Static                                           |
     \*-----------------------------------------------------*/
     Q_INVOKABLE void setIdentify(bool on, const QVariantMap& colors);
     bool             Identifying() const { return identify_on; }
+
+    /*-----------------------------------------------------*\
+    | Headers wired with red and green the other way round: |
+    | "<deviceKey>/<zone>" -> true swaps R and G for every  |
+    | colour LED Slate sends to that header                 |
+    \*-----------------------------------------------------*/
+    Q_INVOKABLE void setColorOrder(const QVariantMap& swap_rg);
+    int              SwappedLedCount();                   // self-test
 
 signals:
     void            changed();
@@ -115,9 +125,15 @@ private:
         std::vector<unsigned int> last;             // last frame sent as RGBColor (skip repeats)
         std::vector<float>  chain;                  // 0..1 along the LED's header (its real LEDs)
         std::vector<unsigned char> used;            // 0 = slot past the header's real LEDs: kept dark
+        std::vector<unsigned char> swap;            // 1 = this LED's header has red and green swapped
         bool                engaged      = false;   // Direct mode sent since Resume
         bool                warned_mode  = false;   // logged "left Direct mode" once
     };
+    static RGBColor Out(const Device& d, unsigned int l, RGBColor c)
+    {
+        return (l < d.swap.size() && d.swap[l]) ? ToRGBColor(RGBGetGValue(c), RGBGetRValue(c), RGBGetBValue(c)) : c;
+    }
+    QVariantMap     swap_map;                            // guarded by devices_mutex
 
 public:
     /*-----------------------------------------------------*\

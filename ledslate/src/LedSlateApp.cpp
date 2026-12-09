@@ -22,6 +22,8 @@
 #include <QDir>
 #include <QImage>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QThread>
 #include <functional>
 #include <QMouseEvent>
 #include <QQuickItem>
@@ -350,7 +352,7 @@ void LedSlateApp::RunSelfTest()
                         }
                         zones_total++;
                         QVariant want;
-                        QMetaObject::invokeMethod(setup, "colorFor", Q_RETURN_ARG(QVariant, want), Q_ARG(QVariant, key + "/" + QString::number(z)));
+                        QMetaObject::invokeMethod(setup, "ledColorFor", Q_RETURN_ARG(QVariant, want), Q_ARG(QVariant, key + "/" + QString::number(z)));
                         QColor   w(want.toString());
                         RGBColor got = c->GetColor(c->GetZoneStartIndex(z));
                         if(w.isValid() && RGBGetRValue(got) == w.red() && RGBGetGValue(got) == w.green() && RGBGetBValue(got) == w.blue())
@@ -365,6 +367,99 @@ void LedSlateApp::RunSelfTest()
                     qWarning("Self-test identify: %d of %d zones show their colour", zones_right, zones_total);
                 }
                 Diagnostics::Log(QString("Self-test identify: %1 of %2 zones show their colour").arg(zones_right).arg(zones_total));
+
+                /*-----------------------------------------*\
+                | The biggest headers get the most distinct |
+                | colours: red, then blue                   |
+                \*-----------------------------------------*/
+                {
+                    QVariantList hs = setup->property("headers").toList();
+                    QStringList  by_size;
+                    std::vector<QVariantMap> sorted;
+                    for(const QVariant& v : hs) sorted.push_back(v.toMap());
+                    std::stable_sort(sorted.begin(), sorted.end(), [](const QVariantMap& a, const QVariantMap& b) { return a.value("leds").toInt() > b.value("leds").toInt(); });
+                    for(std::size_t i = 0; i < sorted.size() && i < 2; i++) by_size << sorted[i].value("led").toString().toUpper();
+                    if(by_size != QStringList({ "#FF0000", "#0000FF" }))
+                    {
+                        qWarning("Self-test identify order: the two biggest headers got %s, expected #FF0000, #0000FF", qPrintable(by_size.join(", ")));
+                    }
+                    Diagnostics::Log(QString("Self-test identify order: biggest headers get %1").arg(by_size.join(", ")));
+                }
+
+                /*-----------------------------------------*\
+                | Colour check + red/green swap, through    |
+                | the engine to the controllers' colours:   |
+                | all red, except the swapped header green  |
+                \*-----------------------------------------*/
+                {
+                    QVariantList hs        = setup->property("headers").toList();
+                    const QString swap_key = hs.isEmpty() ? QString() : hs[0].toMap().value("key").toString();
+                    QMetaObject::invokeMethod(setup, "startColorCheck");
+                    QMetaObject::invokeMethod(setup, "toggleSwap", Q_ARG(QVariant, swap_key));
+                    /*-------------------------------------*\
+                    | The engine thread applies it within a |
+                    | frame or two: wait here (the step     |
+                    | leaves this page right after)         |
+                    \*-------------------------------------*/
+                    auto all_set = [this, swap_key]()
+                    {
+                        for(RGBController* c : ResourceManager::get()->GetRGBControllers())
+                        {
+                            QString key = backend->devices()->Key(c);
+                            for(unsigned int z = 0; z < c->GetZoneCount(); z++)
+                            {
+                                if(c->GetZoneLEDsCount(z) == 0) continue;
+                                bool swap = key + "/" + QString::number(z) == swap_key;
+                                if(c->GetColor(c->GetZoneStartIndex(z)) != (swap ? ToRGBColor(0, 255, 0) : ToRGBColor(255, 0, 0))) return false;
+                            }
+                        }
+                        return true;
+                    };
+                    QElapsedTimer waited;
+                    waited.start();
+                    while(!all_set() && waited.elapsed() < 1500)
+                    {
+                        QThread::msleep(10);
+                    }
+                    {
+                        int total = 0, red = 0, swapped_green = 0, swapped_total = 0;
+                        for(RGBController* c : ResourceManager::get()->GetRGBControllers())
+                        {
+                            QString key = backend->devices()->Key(c);
+                            for(unsigned int z = 0; z < c->GetZoneCount(); z++)
+                            {
+                                if(c->GetZoneLEDsCount(z) == 0) continue;
+                                RGBColor got  = c->GetColor(c->GetZoneStartIndex(z));
+                                bool     swap = key + "/" + QString::number(z) == swap_key;
+                                total++;
+                                if(swap)
+                                {
+                                    swapped_total++;
+                                    swapped_green += got == ToRGBColor(0, 255, 0) ? 1 : 0;
+                                }
+                                else
+                                {
+                                    red += got == ToRGBColor(255, 0, 0) ? 1 : 0;
+                                }
+                            }
+                        }
+                        const int swapped_leds = backend->engine()->SwappedLedCount();
+                        bool ok = red == total - swapped_total && swapped_total == 1 && swapped_green == 1 && swapped_leds > 0;
+                        if(!ok)
+                        {
+                            RGBController* c0 = ResourceManager::get()->GetRGBControllers().empty() ? nullptr : ResourceManager::get()->GetRGBControllers()[0];
+                            RGBColor       g0 = c0 ? c0->GetColor(0) : 0;
+                            qWarning("Self-test colour check: %d of %d zones red, swapped header green %d of %d, %d swapped LED(s); checkColor '%s' step %d identifying %d; first LED %d,%d,%d",
+                                     red, total - swapped_total, swapped_green, swapped_total, swapped_leds,
+                                     qPrintable(setup->property("checkColor").toString()), setup->property("checkStep").toInt(), setup->property("identifying").toBool(),
+                                     RGBGetRValue(g0), RGBGetGValue(g0), RGBGetBValue(g0));
+                        }
+                        Diagnostics::Log(QString("Self-test colour check: %1 (%2 zones red, the R/G-swapped header shows green)").arg(ok ? "OK" : "FAILED").arg(red));
+                        Diagnostics::Log(QString("Self-test colour check applied in %1 ms").arg(waited.elapsed()));
+                        QMetaObject::invokeMethod(setup, "toggleSwap", Q_ARG(QVariant, swap_key));
+                        QMetaObject::invokeMethod(setup, "stopColorCheck");
+                    }
+                }
 
                 /*-----------------------------------------*\
                 | Real mouse drags, as the user does them:  |

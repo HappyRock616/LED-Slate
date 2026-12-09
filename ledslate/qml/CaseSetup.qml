@@ -35,24 +35,43 @@ QtObject {
         return k;
     }
 
-    // Twelve colours that are easy to tell apart on real LEDs; more headers get spaced hues
+    // Identify colours, most distinct first. On real LEDs only the pure primaries and their
+    // mixes stay unmistakable (red, blue, green, white, magenta, cyan). After those, the LED
+    // value is tuned for how LEDs look (their green is much brighter than red, so a screen
+    // yellow reads as lime on a fan); "screen" is how that LED colour looks, drawn in the app.
     readonly property var identColors: [
-        "#FF1E1E", "#00E040", "#1E5BFF", "#FFE000", "#FF00D0", "#00E5FF",
-        "#FF7A00", "#8A2BFF", "#B4FF00", "#FF5C8A", "#FFFFFF", "#00A884"
+        { screen: "#FF0000", led: "#FF0000" },   // red
+        { screen: "#2E6BFF", led: "#0000FF" },   // blue (pure blue is too dark to see on screen)
+        { screen: "#00FF00", led: "#00FF00" },   // green
+        { screen: "#FFFFFF", led: "#FFFFFF" },   // white
+        { screen: "#FF00FF", led: "#FF00FF" },   // magenta
+        { screen: "#00FFFF", led: "#00FFFF" },   // cyan
+        { screen: "#FFD000", led: "#FF9600" },   // yellow
+        { screen: "#FF7A00", led: "#FF2800" },   // orange
+        { screen: "#8A3BFF", led: "#6000FF" }    // purple
     ]
     function identColor(i) {
         if (i < identColors.length) return identColors[i];
-        return "" + Qt.hsva(((i - identColors.length) * 0.618 + 0.05) % 1, 0.9, 1, 1);
+        var c = "" + Qt.hsva(((i - identColors.length) * 0.618 + 0.05) % 1, 1, 1, 1);
+        return { screen: c, led: c };
     }
 
     // ------------------------------------------------------------ headers (every zone)
+    // The headers with the most LEDs (the fan and strip headers) get the most distinct colours.
     function refreshHeaders() {
-        var out = [], m = Backend.devices, n = 0;
+        var out = [], m = Backend.devices;
         for (var row = 0; row < m.count; row++) {
             var idx = m.index(row, 0);
             var key = m.data(idx, 268), name = m.data(idx, 257), zones = m.data(idx, 262);
             for (var z = 0; z < zones.length; z++)
-                out.push({ key: key + "/" + z, device: name, zone: zones[z].name, leds: zones[z].leds, color: identColor(n++) });
+                out.push({ key: key + "/" + z, device: name, zone: zones[z].name, leds: zones[z].leds });
+        }
+        var order = out.map(function (h, i) { return i });
+        order.sort(function (a, b) { return (out[b].leds - out[a].leds) || (a - b) });
+        for (var k = 0; k < order.length; k++) {
+            var c = identColor(k);
+            out[order[k]].color = c.screen;
+            out[order[k]].led   = c.led;
         }
         headers = out;
         revision++;
@@ -62,7 +81,49 @@ QtObject {
         for (var i = 0; i < headers.length; i++) if (headers[i].key === key) return headers[i];
         return null;
     }
-    function colorFor(key) { var h = header(key); return h ? h.color : "#808080"; }
+    function colorFor(key) { var h = header(key); return h ? h.color : "#808080"; }      // as drawn in the app
+    function ledColorFor(key) { var h = header(key); return h ? h.led : "#808080"; }     // as sent to the LEDs
+
+    // ------------------------------------------------------------ colour order per header
+    // Some LEDs are wired with red and green the other way round. The colour check lights
+    // every header red, then green, then blue; a header that shows the wrong colour gets
+    // its red/green swapped here, for identify and every PC effect.
+    property var swapRG: ({})                            // header key -> true
+    property string checkColor: ""                       // colour check running: every header shows this
+    property int checkStep: -1
+    readonly property var checkColors: [ { led: "#FF0000", name: "red" }, { led: "#00FF00", name: "green" }, { led: "#0000FF", name: "blue" } ]
+    property Timer checkTimer: Timer {
+        interval: 2500; repeat: true
+        onTriggered: setup.stepColorCheck()
+    }
+    function isSwapped(key) { return swapRG[key] === true }
+    function toggleSwap(key) {
+        var m = JSON.parse(JSON.stringify(swapRG));
+        if (m[key]) delete m[key]; else m[key] = true;
+        swapRG = m;
+        revision++;
+        save();
+        pushColorOrder();
+        if (identifying) sendIdentify();
+    }
+    function pushColorOrder() { Backend.engine.setColorOrder(swapRG) }
+    function startColorCheck() {
+        checkStep = -1;
+        stepColorCheck();
+        checkTimer.restart();
+    }
+    function stepColorCheck() {
+        checkStep++;
+        if (checkStep >= checkColors.length) { stopColorCheck(); return; }
+        checkColor = checkColors[checkStep].led;
+        if (identifying) sendIdentify();
+    }
+    function stopColorCheck() {
+        checkTimer.stop();
+        checkColor = "";                                 // first, so nothing reads step -1 while a colour shows
+        checkStep = -1;
+        if (identifying) sendIdentify();
+    }
 
     // ------------------------------------------------------------ fixtures
     function fixture(id) {
@@ -232,7 +293,7 @@ QtObject {
         pushLayout();
     }
     function save() {
-        Backend.setSetting("caseSetup", { outline: outline, fixtures: fixtures, nextId: nextId });
+        Backend.setSetting("caseSetup", { outline: outline, fixtures: fixtures, nextId: nextId, swapRG: swapRG });
     }
     function load() {
         var s = Backend.setting("caseSetup", null);
@@ -240,8 +301,10 @@ QtObject {
             outline  = s.outline ? s.outline : "dual";
             fixtures = JSON.parse(JSON.stringify(s.fixtures));
             nextId   = s.nextId ? s.nextId : fixtures.length + 1;
+            swapRG   = s.swapRG ? JSON.parse(JSON.stringify(s.swapRG)) : ({});
         }
         refreshHeaders();
+        pushColorOrder();
         pushLayout();
     }
     function geometry(f) {
@@ -272,12 +335,13 @@ QtObject {
 
     function sendIdentify() {
         var map = {};
-        for (var i = 0; i < headers.length; i++) map[headers[i].key] = headers[i].color;
+        for (var i = 0; i < headers.length; i++) map[headers[i].key] = checkColor !== "" ? checkColor : headers[i].led;
         Backend.engine.setIdentify(identifying, map);
     }
     function setIdentify(on) {
         if (identifying === on) return;
         identifying = on;
+        if (!on && checkColor !== "") { checkTimer.stop(); checkStep = -1; checkColor = ""; }
         sendIdentify();
     }
 
