@@ -704,46 +704,73 @@ void EffectEngine::BuildPositions(Device& d)
             continue;
         }
         QVariantMap  e     = entry.toMap();
-        QString      shape = e.value("shape").toString();
-        bool         ring  = shape == "ring";
-        bool         fans  = shape == "fans";
-        int          n     = std::max(1, e.value("n", 1).toInt());
-        float        r     = e.value("r", 0.085).toFloat();
-        float        x1    = e.value("x1").toFloat();
-        float        y1    = e.value("y1").toFloat();
-        float        x2    = e.value("x2").toFloat();
-        float        y2    = e.value("y2").toFloat();
         unsigned int start = c->GetZoneStartIndex(z);
         unsigned int count = c->GetZoneLEDsCount(z);
-        for(unsigned int i = 0; i < count && start + i < d.x.size(); i++)
+        if(e.contains("segments"))
         {
-            if(fans)
+            /*-------------------------------------------------*\
+            | One header lighting several parts: its LEDs run   |
+            | through them in chain order, a slice per part     |
+            \*-------------------------------------------------*/
+            for(const QVariant& sv : e.value("segments").toList())
             {
-                /*-----------------------------------------*\
-                | A chain of n fans: the zone's LEDs split  |
-                | evenly, each share around its own fan     |
-                \*-----------------------------------------*/
-                float f  = (float)i * (float)n / (float)std::max(1u, count);
-                int   k  = std::min(n - 1, (int)f);
-                float t  = n > 1 ? (float)k / (float)(n - 1) : 0.0f;
-                float cx = x1 + (x2 - x1) * t;
-                float cy = y1 + (y2 - y1) * t;
-                float a  = 2.0f * PI * (f - (float)k) - PI / 2.0f;
-                d.x[start + i] = cx + r * std::cos(a);
-                d.y[start + i] = cy + r * CASE_ASPECT * std::sin(a);
+                QVariantMap  s     = sv.toMap();
+                unsigned int first = s.value("start", 0).toUInt();
+                unsigned int n     = s.value("count", 0).toUInt();
+                if(first >= count)
+                {
+                    continue;
+                }
+                n = std::min(n, count - first);
+                PlaceShape(d, s, start + first, n);
             }
-            else if(ring)
-            {
-                float a = 2.0f * PI * (float)i / (float)std::max(1u, count) - PI / 2.0f;
-                d.x[start + i] = x1 + x2 * std::cos(a);
-                d.y[start + i] = y1 + x2 * CASE_ASPECT * std::sin(a);
-            }
-            else
-            {
-                float t = count > 1 ? (float)i / (float)(count - 1) : 0.5f;
-                d.x[start + i] = x1 + (x2 - x1) * t;
-                d.y[start + i] = y1 + (y2 - y1) * t;
-            }
+        }
+        else
+        {
+            PlaceShape(d, e, start, count);
+        }
+    }
+}
+
+void EffectEngine::PlaceShape(Device& d, const QVariantMap& e, unsigned int start, unsigned int count)
+{
+    QString shape = e.value("shape").toString();
+    bool    ring  = shape == "ring";
+    bool    fans  = shape == "fans";
+    int     n     = std::max(1, e.value("n", 1).toInt());
+    float   r     = e.value("r", 0.085).toFloat();
+    float   x1    = e.value("x1").toFloat();
+    float   y1    = e.value("y1").toFloat();
+    float   x2    = e.value("x2").toFloat();
+    float   y2    = e.value("y2").toFloat();
+    for(unsigned int i = 0; i < count && start + i < d.x.size(); i++)
+    {
+        if(fans)
+        {
+            /*---------------------------------------------*\
+            | A chain of n fans: the LEDs split evenly,     |
+            | each share around its own fan                 |
+            \*---------------------------------------------*/
+            float f  = (float)i * (float)n / (float)std::max(1u, count);
+            int   k  = std::min(n - 1, (int)f);
+            float t  = n > 1 ? (float)k / (float)(n - 1) : 0.0f;
+            float cx = x1 + (x2 - x1) * t;
+            float cy = y1 + (y2 - y1) * t;
+            float a  = 2.0f * PI * (f - (float)k) - PI / 2.0f;
+            d.x[start + i] = cx + r * std::cos(a);
+            d.y[start + i] = cy + r * CASE_ASPECT * std::sin(a);
+        }
+        else if(ring)
+        {
+            float a = 2.0f * PI * (float)i / (float)std::max(1u, count) - PI / 2.0f;
+            d.x[start + i] = x1 + x2 * std::cos(a);
+            d.y[start + i] = y1 + x2 * CASE_ASPECT * std::sin(a);
+        }
+        else
+        {
+            float t = count > 1 ? (float)i / (float)(count - 1) : 0.5f;
+            d.x[start + i] = x1 + (x2 - x1) * t;
+            d.y[start + i] = y1 + (y2 - y1) * t;
         }
     }
 }
@@ -760,10 +787,33 @@ int EffectEngine::LayoutShapeCount(const QString& shape)
     int n = 0;
     for(const QVariant& v : layout_map)
     {
-        if(v.toMap().value("shape").toString() == shape)
+        QVariantMap e = v.toMap();
+        if(e.contains("segments"))
+        {
+            for(const QVariant& s : e.value("segments").toList())
+            {
+                if(s.toMap().value("shape").toString() == shape)
+                {
+                    n++;
+                }
+            }
+        }
+        else if(e.value("shape").toString() == shape)
         {
             n++;
         }
+    }
+    return n;
+}
+
+int EffectEngine::LayoutSegmentCount()
+{
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    int n = 0;
+    for(const QVariant& v : layout_map)
+    {
+        QVariantMap e = v.toMap();
+        n += e.contains("segments") ? e.value("segments").toList().size() : 1;
     }
     return n;
 }

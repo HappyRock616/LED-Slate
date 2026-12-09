@@ -77,10 +77,14 @@ public:
     | x2 (fraction of the case width). fans: n fan rings of |
     | radius r, centres from x1,y1 to x2,y2. Zones without  |
     | an entry keep the simple one-row-per-device layout.   |
+    | A zone on several parts: { segments: [ { shape map,   |
+    | start, count } ] }, LEDs start..start+count-1 of the  |
+    | zone along each part in chain order.                  |
     \*-----------------------------------------------------*/
     Q_INVOKABLE void setLayout(const QVariantMap& layout);
     int              LayoutZoneCount();
     int              LayoutShapeCount(const QString& shape);
+    int              LayoutSegmentCount();               // parts placed (a header on 3 parts = 3)
     static constexpr float CASE_ASPECT = 1.25f;          // case width / height, shared with CaseSetup.qml
 
     /*-----------------------------------------------------*\
@@ -121,6 +125,7 @@ private:
     std::atomic<int>    stream_count     { 0 };
     void            LogStats();
     void            BuildPositions(Device& d);          // devices_mutex held
+    void            PlaceShape(Device& d, const QVariantMap& shape, unsigned int start, unsigned int count);
     QVariantMap     layout_map;                          // guarded by devices_mutex
 
     void            Run();

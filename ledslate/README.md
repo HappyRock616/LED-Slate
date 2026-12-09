@@ -13,8 +13,10 @@ the OpenRGB device back end, with a new Qt Quick user interface on top (branch `
 - **Devices, case setup:**
   1. Pick a case outline.
   2. Drag fans, fan rows, strips, the GPU light, RAM, pump and logo onto it.
-  3. Drag each colour-coded header onto the part it lights. While this page is open, every header on the real PC
-     glows in its own constant colour.
+  3. Drag each colour-coded header onto every part it lights. While this page is open, every header on the real PC
+     glows in its own constant colour. A header chained through several parts (say a fan row and the pump) shares
+     its LEDs between them in chain order. Fans get a share each by default, and you can change the order and the
+     LED count of each part.
 
   The layout is saved, drawn live on the Lighting tab, and used as LED positions by the PC effects.
 - **Runs once:** a second launch only shows the running window. Closing the window keeps LED Slate in the tray.

@@ -69,9 +69,72 @@ QtObject {
         for (var i = 0; i < fixtures.length; i++) if (fixtures[i].id === id) return fixtures[i];
         return null;
     }
-    function fixtureFor(key) {
-        for (var i = 0; i < fixtures.length; i++) if (fixtures[i].zone === key) return fixtures[i];
+    // ------------------------------------------------------------ one header, several parts
+    // A header (zone) can light a chain of parts: its LEDs run through them in chain order.
+    // Each part takes a share weighted by its fans (a 3-fan row = 3, anything else = 1),
+    // unless the user set the part's own LED count (f.leds > 0).
+    function partsFor(key) {
+        var list = fixtures.filter(function (f) { return f.zone === key });
+        list.sort(function (a, b) { return ((a.order || 0) - (b.order || 0)) || (a.id - b.id) });
+        return list;
+    }
+    function weight(f) { return f.shape === "fans" ? Math.max(1, f.n) : 1 }
+    function segmentsFor(key) {
+        var h = header(key), parts = partsFor(key), out = [];
+        if (!h || parts.length === 0) return out;
+        var total = h.leds, fixed = 0, wsum = 0, i;
+        for (i = 0; i < parts.length; i++) {
+            if (parts[i].leds > 0) fixed += parts[i].leds;
+            else wsum += weight(parts[i]);
+        }
+        var left = Math.max(0, total - fixed), counts = [], given = 0;
+        for (i = 0; i < parts.length; i++) {
+            var c = parts[i].leds > 0 ? parts[i].leds : (wsum > 0 ? Math.floor(left * weight(parts[i]) / wsum) : 0);
+            counts.push(c);
+            if (!(parts[i].leds > 0)) given += c;
+        }
+        for (i = 0; i < parts.length && given < left; i++)          // rounding leftovers go to the first auto parts
+            if (!(parts[i].leds > 0)) { counts[i]++; given++; }
+        var start = 0;
+        for (i = 0; i < parts.length; i++) {
+            var n = Math.max(0, Math.min(counts[i], total - start));
+            out.push({ f: parts[i], id: parts[i].id, start: start, count: n });
+            start += n;
+        }
+        return out;
+    }
+    function segmentOf(id) {
+        var f = fixture(id);
+        if (!f || !f.zone) return null;
+        var segs = segmentsFor(f.zone);
+        for (var i = 0; i < segs.length; i++) if (segs[i].id === id) return { index: i, of: segs.length, start: segs[i].start, count: segs[i].count };
         return null;
+    }
+    function moveInChain(id, delta) {
+        var f = fixture(id);
+        if (!f || !f.zone) return;
+        var parts = partsFor(f.zone);
+        for (var i = 0; i < parts.length; i++) parts[i].order = i;           // tidy numbering first
+        var at = parts.indexOf(f), to = at + delta;
+        if (to < 0 || to >= parts.length) return;
+        parts[at].order = to;
+        parts[to].order = at;
+        changed();
+    }
+    function setLeds(id, n) {
+        var f = fixture(id);
+        if (!f) return;
+        f.leds = Math.max(0, n);                                             // 0 = automatic share
+        changed();
+    }
+    function checkSegments() {                                              // self-test: shares add up per header
+        var bad = 0;
+        for (var i = 0; i < headers.length; i++) {
+            var segs = segmentsFor(headers[i].key), sum = 0, manual = false;
+            for (var k = 0; k < segs.length; k++) { sum += segs[k].count; if (segs[k].f.leds > 0) manual = true; }
+            if (segs.length > 0 && !manual && sum !== headers[i].leds) bad++;
+        }
+        return bad;
     }
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
 
@@ -85,7 +148,9 @@ QtObject {
         else if (kind === "gpu")    e = { shape: "line", x1: clamp(cx - 0.24, 0, 1), y1: cy, x2: clamp(cx + 0.24, 0, 1), y2: cy };
         else                        e = { shape: "line", x1: clamp(cx - 0.18, 0, 1), y1: cy, x2: clamp(cx + 0.18, 0, 1), y2: cy };
         e.kind = kind;
-        e.zone = "";
+        e.zone  = "";
+        e.order = 0;        // place in its header's chain
+        e.leds  = 0;        // 0 = automatic share of the header's LEDs
         if (e.r === undefined) e.r = 0.075;
         if (e.n === undefined) e.n = 1;
         return e;
@@ -104,16 +169,20 @@ QtObject {
         fixtures = fixtures.filter(function (f) { return f.id !== id });
         changed();
     }
+    // A part is lit by one header; a header can light many parts (added to the end of its chain)
     function assign(id, key) {
-        for (var i = 0; i < fixtures.length; i++)
-            if (fixtures[i].zone === key) fixtures[i].zone = "";       // a header drives one part
         var f = fixture(id);
-        if (f) f.zone = key;
+        if (!f || f.zone === key) return;
+        var last = -1, parts = partsFor(key);
+        for (var i = 0; i < parts.length; i++) last = Math.max(last, parts[i].order || 0);
+        f.zone  = key;
+        f.order = last + 1;
+        f.leds  = 0;
         changed();
     }
     function unassign(id) {
         var f = fixture(id);
-        if (f) f.zone = "";
+        if (f) { f.zone = ""; f.leds = 0; }
         changed();
     }
     function setOutline(o) {
@@ -172,10 +241,21 @@ QtObject {
     function geometry(f) {
         return { shape: f.shape, x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2, r: f.r, n: f.n };
     }
+    // Engine layout: "<deviceKey>/<zone>" -> { segments: [ { shape, x1.., start, count } ] }
     function pushLayout() {
         var map = {};
-        for (var i = 0; i < fixtures.length; i++)
-            if (fixtures[i].zone) map[fixtures[i].zone] = geometry(fixtures[i]);
+        for (var i = 0; i < headers.length; i++) {
+            var segs = segmentsFor(headers[i].key);
+            if (segs.length === 0) continue;
+            var list = [];
+            for (var k = 0; k < segs.length; k++) {
+                var g = geometry(segs[k].f);
+                g.start = segs[k].start;
+                g.count = segs[k].count;
+                list.push(g);
+            }
+            map[headers[i].key] = { segments: list };
+        }
         Backend.engine.setLayout(map);
     }
     function assignedCount() {
@@ -195,15 +275,16 @@ QtObject {
         sendIdentify();
     }
 
-    // Self-test: the dual outline's usual parts, with the ASRock-style headers dropped on the
-    // two fan rows and the first GPU zone on the GPU light. Returns how many parts got a header.
+    // Self-test: the dual outline's usual parts. Addressable Header 1 lights the side fan row AND
+    // the pump (one header, two parts), header 2 the bottom row, the first GPU zone the GPU light.
+    // Returns how many parts got a header (4).
     function selfTestSetup() {
         outline = "dual";
         fixtures = [];
         fillPreset();
         for (var i = 0; i < headers.length; i++) {
             var h = headers[i];
-            if (h.zone === "Addressable Header 1") assign(fixtures[0].id, h.key);
+            if (h.zone === "Addressable Header 1") { assign(fixtures[0].id, h.key); assign(fixtures[3].id, h.key); }
             else if (h.zone === "Addressable Header 2") assign(fixtures[1].id, h.key);
             else if (/GPU/.test(h.device) && !fixtures[2].zone) assign(fixtures[2].id, h.key);
         }

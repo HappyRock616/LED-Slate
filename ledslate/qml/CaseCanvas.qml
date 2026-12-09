@@ -162,7 +162,14 @@ Item {
                     Text {
                         id: lbl
                         x: 19; anchors.verticalCenter: parent.verticalCenter
-                        text: part.assigned ? (CaseSetup.header(part.zone) ? CaseSetup.header(part.zone).zone : "?") : "Drop a header here"
+                        text: {
+                            cv.rev;
+                            if (!part.assigned) return "Drop a header here";
+                            var h = CaseSetup.header(part.zone), sg = CaseSetup.segmentOf(part.f.id);
+                            var name = h ? h.zone : "?";
+                            if (sg && sg.of > 1) name += "  ·  " + (sg.index + 1) + " of " + sg.of + "  ·  " + sg.count + " LEDs";
+                            return name;
+                        }
                         color: "#E6E4DD"; font.family: Theme.font; font.pixelSize: 10
                     }
                 }
@@ -199,7 +206,8 @@ Item {
                         readonly property point p: {
                             cv.rev;
                             var e = part.f;
-                            if (e.shape === "ring") return Qt.point(box.px(e.x1 + e.x2), box.py(e.y1));
+                            // fan size handle at the lower right, clear of the label in the middle
+                            if (e.shape === "ring") return Qt.point(box.px(e.x1 + e.x2 * 0.7071), box.py(e.y1 + e.x2 * CaseSetup.aspect * 0.7071));
                             return index === 0 ? Qt.point(box.px(e.x1), box.py(e.y1)) : Qt.point(box.px(e.x2), box.py(e.y2));
                         }
                         width: 14; height: 14; radius: 7
@@ -213,7 +221,10 @@ Item {
                                 var q = mapToItem(box, mouse.x, mouse.y);
                                 var nx = cv.clamp(q.x / box.width, 0, 1), ny = cv.clamp(q.y / box.height, 0, 1);
                                 var e = part.f;
-                                if (e.shape === "ring") e.x2 = cv.clamp(Math.abs(nx - e.x1), 0.02, 0.3);
+                                if (e.shape === "ring") {
+                                    var dx = nx - e.x1, dy = (ny - e.y1) / CaseSetup.aspect;
+                                    e.x2 = cv.clamp(Math.sqrt(dx * dx + dy * dy), 0.02, 0.3);
+                                }
                                 else if (handle.index === 0) { e.x1 = nx; e.y1 = ny; }
                                 else { e.x2 = nx; e.y2 = ny; }
                                 CaseSetup.revision++;
@@ -241,21 +252,32 @@ Item {
                         required property var modelData
                         required property int index
                         readonly property string key: dev.deviceKey + "/" + index
-                        readonly property var e: { cv.rev; return CaseSetup.fixtureFor(key) }
+                        // one slice of the header's LEDs per part it lights, in chain order
+                        readonly property var segs: { cv.rev; return CaseSetup.segmentsFor(key) }
                         readonly property color ident: { cv.rev; return CaseSetup.colorFor(key) }
-                        readonly property int count: modelData.leds
-                        readonly property int shown: e ? Math.min(count, e.shape === "fans" ? 24 * Math.max(1, e.n) : (e.shape === "ring" ? 48 : 60)) : 0
                         anchors.fill: parent
                         Repeater {
-                            model: zone.shown
-                            Rectangle {
+                            model: zone.segs.length
+                            delegate: Item {
+                                id: seg
                                 required property int index
-                                readonly property var p: { cv.rev; return zone.e ? cv.shapePoint(zone.e, index, zone.shown) : { x: 0, y: 0 } }
-                                readonly property real size: Math.max(4, Math.min(9, box.width / 95))
-                                readonly property int led: zone.modelData.start + Math.floor(index * zone.count / Math.max(1, zone.shown))
-                                width: size; height: size; radius: size / 2
-                                x: box.px(p.x) - size / 2; y: box.py(p.y) - size / 2
-                                color: cv.identifyColors ? zone.ident : (led < dev.ledColors.length ? dev.ledColors[led] : "#222")
+                                readonly property var s: zone.segs[index] || { f: cv.dummy, start: 0, count: 0 }
+                                readonly property var e: s.f
+                                readonly property int count: s.count
+                                readonly property int shown: Math.min(count, e.shape === "fans" ? 24 * Math.max(1, e.n) : (e.shape === "ring" ? 48 : 60))
+                                anchors.fill: parent
+                                Repeater {
+                                    model: seg.shown
+                                    Rectangle {
+                                        required property int index
+                                        readonly property var p: { cv.rev; return cv.shapePoint(seg.e, index, seg.shown) }
+                                        readonly property real size: Math.max(4, Math.min(9, box.width / 95))
+                                        readonly property int led: zone.modelData.start + seg.s.start + Math.floor(index * seg.count / Math.max(1, seg.shown))
+                                        width: size; height: size; radius: size / 2
+                                        x: box.px(p.x) - size / 2; y: box.py(p.y) - size / 2
+                                        color: cv.identifyColors ? zone.ident : (led < dev.ledColors.length ? dev.ledColors[led] : "#222")
+                                    }
+                                }
                             }
                         }
                     }

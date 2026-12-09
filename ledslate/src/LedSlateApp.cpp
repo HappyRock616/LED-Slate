@@ -213,9 +213,9 @@ void LedSlateApp::RunSelfTest()
     \*-----------------------------------------------------*/
     QObject* setup = engine->singletonInstance<QObject*>("LedSlate", "CaseSetup");
     QVariant assigned;
-    if(!setup || !QMetaObject::invokeMethod(setup, "selfTestSetup", Q_RETURN_ARG(QVariant, assigned)) || assigned.toInt() != 3)
+    if(!setup || !QMetaObject::invokeMethod(setup, "selfTestSetup", Q_RETURN_ARG(QVariant, assigned)) || assigned.toInt() != 4)
     {
-        qWarning("Self-test: case setup gave %d assigned part(s), expected 3", assigned.toInt());
+        qWarning("Self-test: case setup gave %d assigned part(s), expected 4", assigned.toInt());
     }
     auto identify_ok = std::make_shared<bool>(false);
     backend->engine()->setRunOnPc(true);                 // live colours in the screenshots
@@ -345,31 +345,70 @@ void LedSlateApp::RunSelfTest()
                     }
                     return nullptr;
                 };
-                QQuickItem* canvas = find(window->contentItem(), "setupCanvas");
-                QQuickItem* box    = canvas ? canvas->property("caseBox").value<QQuickItem*>() : nullptr;
-                QQuickItem* chip   = find(window->contentItem(), "header_0");
-                QQuickItem* tile   = find(window->contentItem(), "part_fan");
+                /*-----------------------------------------*\
+                | Two Fans from the palette onto the board, |
+                | then ONE header dropped on both of them:  |
+                | a header must light several parts, its    |
+                | LEDs shared between them in chain order   |
+                \*-----------------------------------------*/
+                auto call = [setup](const char* fn, const QVariant& arg = QVariant()) -> QVariant
+                {
+                    QVariant out;
+                    if(arg.isValid()) QMetaObject::invokeMethod(setup, fn, Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, arg));
+                    else              QMetaObject::invokeMethod(setup, fn, Q_RETURN_ARG(QVariant, out));
+                    return out;
+                };
+                QVariantList headers = setup->property("headers").toList();
+                int          pick    = -1;                       // first header not on any part yet, with LEDs to share
+                for(int i = 0; i < headers.size() && pick < 0; i++)
+                {
+                    QVariantMap h = headers[i].toMap();
+                    if(h.value("leds").toInt() >= 4 && call("partsFor", h.value("key")).toList().isEmpty())
+                    {
+                        pick = i;
+                    }
+                }
+                const QString key    = pick >= 0 ? headers[pick].toMap().value("key").toString() : QString();
+                const int     leds   = pick >= 0 ? headers[pick].toMap().value("leds").toInt() : 0;
+                QQuickItem*   canvas = find(window->contentItem(), "setupCanvas");
+                QQuickItem*   box    = canvas ? canvas->property("caseBox").value<QQuickItem*>() : nullptr;
+                QQuickItem*   chip   = pick >= 0 ? find(window->contentItem(), "header_" + QString::number(pick)) : nullptr;
+                QQuickItem*   tile   = find(window->contentItem(), "part_fan");
                 if(!box || !chip || !tile)
                 {
                     qWarning("Self-test drag: items not found (canvas %d, header %d, fan tile %d)", box != nullptr, chip != nullptr, tile != nullptr);
                 }
                 else
                 {
-                    QVariant before;
-                    QMetaObject::invokeMethod(setup, "assignedCount", Q_RETURN_ARG(QVariant, before));
-                    drag(chip, box->mapToScene(QPointF(0.31 * box->width(), (0.225 - 0.045 * 1.25) * box->height())));   // pump's top edge
-                    QVariant after;
-                    QMetaObject::invokeMethod(setup, "assignedCount", Q_RETURN_ARG(QVariant, after));
+                    const QPointF spot_a(0.50, 0.42), spot_b(0.60, 0.24);       // free board space in the dual outline
+                    auto at = [box](QPointF p) { return box->mapToScene(QPointF(p.x() * box->width(), p.y() * box->height())); };
                     int parts_before = setup->property("fixtures").toList().size();
-                    drag(tile, box->mapToScene(QPointF(0.5 * box->width(), 0.42 * box->height())));
+                    drag(tile, at(spot_a));
+                    drag(tile, at(spot_b));
                     int parts_after = setup->property("fixtures").toList().size();
-                    bool ok = after.toInt() == before.toInt() + 1 && parts_after == parts_before + 1;
+                    int before = call("assignedCount").toInt();
+                    drag(chip, at(spot_a));
+                    drag(chip, at(spot_b));
+                    int after = call("assignedCount").toInt();
+                    QVariantList segs = call("segmentsFor", key).toList();
+                    int sum = 0;
+                    for(const QVariant& s : segs)
+                    {
+                        sum += s.toMap().value("count").toInt();
+                    }
+                    int bad = call("checkSegments").toInt();
+                    bool ok = parts_after == parts_before + 2 && after == before + 2 && segs.size() == 2 && sum == leds && bad == 0;
                     if(!ok)
                     {
-                        qWarning("Self-test drag: header drop %d -> %d assigned, part drop %d -> %d parts", before.toInt(), after.toInt(), parts_before, parts_after);
+                        qWarning("Self-test drag: parts %d -> %d, assigned %d -> %d, header on %d part(s) sharing %d of %d LEDs, %d header(s) with wrong shares",
+                                 parts_before, parts_after, before, after, (int)segs.size(), sum, leds, bad);
                     }
-                    Diagnostics::Log(QString("Self-test drag and drop: %1 (assigned %2 -> %3, parts %4 -> %5)")
-                                         .arg(ok ? "OK" : "FAILED").arg(before.toInt()).arg(after.toInt()).arg(parts_before).arg(parts_after));
+                    Diagnostics::Log(QString("Self-test drag and drop: %1 (parts %2 -> %3, assigned %4 -> %5, one header on %6 parts sharing %7 of %8 LEDs)")
+                                         .arg(ok ? "OK" : "FAILED").arg(parts_before).arg(parts_after).arg(before).arg(after)
+                                         .arg(segs.size()).arg(sum).arg(leds));
+                    QString after_file = QString("%1/%2b_devices-one-header-two-parts.png").arg(shots).arg(*index, 2, 10, QChar('0'));
+                    Diagnostics::Log(QString("Self-test screenshot %1: %2")
+                                         .arg(window->grabWindow().save(after_file) ? "saved" : "FAILED", QDir::toNativeSeparators(after_file)));
                 }
             }
         }
@@ -394,8 +433,13 @@ void LedSlateApp::RunSelfTest()
             {
                 zones += (int)c->GetZoneCount();
             }
-            const int placed = fx->LayoutZoneCount();
-            const int rows   = fx->LayoutShapeCount("fans");
+            const int placed   = fx->LayoutZoneCount();
+            const int rows     = fx->LayoutShapeCount("fans");
+            const int segments = fx->LayoutSegmentCount();
+            if(segments != 6)
+            {
+                qWarning("Self-test: case layout has %d part(s) lit, expected 6 (4 headers, two of them on 2 parts)", segments);
+            }
             if(rows != 2)
             {
                 qWarning("Self-test: %d fan row(s) in the case layout, expected 2 (side and bottom)", rows);
@@ -408,7 +452,7 @@ void LedSlateApp::RunSelfTest()
             {
                 qWarning("Self-test: case layout has %d zone(s) placed, expected 4 (of %d)", placed, zones);
             }
-            Diagnostics::Log(QString("Self-test case layout: %1 of %2 zones placed, %3 fan rows").arg(placed).arg(zones).arg(rows));
+            Diagnostics::Log(QString("Self-test case layout: %1 of %2 zones placed on %3 parts, %4 fan rows").arg(placed).arg(zones).arg(segments).arg(rows));
             const int     before  = fx->ModeApplyCount();
             Diagnostics::Log("Self-test engine phase: PC effect (wave) for 6 s");
             fx->setEffect("wave");

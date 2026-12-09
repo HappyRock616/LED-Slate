@@ -100,7 +100,20 @@ Item {
         color: sbm.containsMouse ? "#2A2E36" : "#22252C"
         border.width: 1; border.color: "#2E333D"
         Text { anchors.centerIn: parent; text: sb.label; color: "#F1EFE8"; font.family: Theme.font; font.pixelSize: 13 }
-        MouseArea { id: sbm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: sb.clicked() }
+        property bool repeat: false              // hold to repeat (LED counts)
+        MouseArea {
+            id: sbm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+            onPressed: sb.clicked()
+            onReleased: sbr.ticks = 0
+            Timer {
+                id: sbr
+                property int ticks: 0
+                running: sb.repeat && sbm.pressed
+                interval: ticks === 0 ? 450 : 70          // a short click is one step, holding repeats
+                repeat: true
+                onTriggered: { ticks++; sb.clicked() }
+            }
+        }
     }
 
     component StepTitle: RowLayout {
@@ -277,6 +290,39 @@ Item {
                                 onClicked: { var p = partBar.part; if (p.shape === "ring") p.x2 = Math.min(0.3, p.x2 + 0.01); else p.r = Math.min(0.15, p.r + 0.01); CaseSetup.changed() }
                             }
                         }
+                        // a header on several parts: where this part sits in the chain, and its LED share
+                        Row {
+                            id: chainCtl
+                            readonly property var sg: { CaseSetup.revision; return partBar.part ? CaseSetup.segmentOf(partBar.part.id) : null }
+                            visible: sg !== null && sg.of > 1
+                            spacing: 4
+                            StepButton { label: "‹"; opacity: chainCtl.sg && chainCtl.sg.index > 0 ? 1 : 0.35; onClicked: CaseSetup.moveInChain(canvas.selectedId, -1) }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter; width: 62; horizontalAlignment: Text.AlignHCenter
+                                text: chainCtl.sg ? "Part " + (chainCtl.sg.index + 1) + " of " + chainCtl.sg.of : ""
+                                color: "#C9C7C0"; font.family: Theme.font; font.pixelSize: 12
+                            }
+                            StepButton { label: "›"; opacity: chainCtl.sg && chainCtl.sg.index < chainCtl.sg.of - 1 ? 1 : 0.35; onClicked: CaseSetup.moveInChain(canvas.selectedId, 1) }
+                        }
+                        Row {
+                            id: ledCtl
+                            readonly property var sg: chainCtl.sg
+                            readonly property bool manual: partBar.part !== null && partBar.part.leds > 0
+                            visible: sg !== null && sg.of > 1
+                            spacing: 4
+                            StepButton { label: "−"; repeat: true; onClicked: CaseSetup.setLeds(canvas.selectedId, Math.max(1, ledCtl.sg.count - 1)) }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter; width: 58; horizontalAlignment: Text.AlignHCenter
+                                text: ledCtl.sg ? ledCtl.sg.count + " LEDs" : ""
+                                color: ledCtl.manual ? "#F1EFE8" : "#C9C7C0"; font.family: Theme.font; font.pixelSize: 12
+                            }
+                            StepButton { label: "+"; repeat: true; onClicked: CaseSetup.setLeds(canvas.selectedId, ledCtl.sg.count + 1) }
+                            StepButton {
+                                visible: ledCtl.manual
+                                implicitWidth: 44; label: "Auto"
+                                onClicked: CaseSetup.setLeds(canvas.selectedId, 0)
+                            }
+                        }
                         GhostButton { text: "Remove"; textColor: Theme.bad; onClicked: { CaseSetup.remove(canvas.selectedId); canvas.selectedId = -1 } }
                     }
                 }
@@ -287,7 +333,7 @@ Item {
                     wrapMode: Text.WordWrap
                     text: CaseSetup.fixtures.length === 0
                           ? "Start by dragging parts from the left onto the case, or press Add usual parts."
-                          : "Your PC is lighting each header in its own colour right now. Drag a header from the right onto the part that glows in that colour."
+                          : "Your PC is lighting each header in its own colour right now. Drag a header from the right onto each part that glows in that colour. A header on several parts shares its LEDs between them in chain order."
                     color: "#9A9890"; font.family: Theme.font; font.pixelSize: 11
                 }
             }
@@ -306,7 +352,7 @@ Item {
                     StepTitle { num: "3"; title: "Headers" }
                     Text {
                         Layout.fillWidth: true; wrapMode: Text.WordWrap
-                        text: "Each header glows in its colour on your PC while this page is open. Drag it onto the matching part."
+                        text: "Each header glows in its colour on your PC while this page is open. Drag it onto every part that glows in that colour: one header can light several parts."
                         color: Theme.tx2; font.family: Theme.font; font.pixelSize: 11
                     }
                     Repeater {
@@ -316,7 +362,8 @@ Item {
                             required property var modelData
                             required property int index
                             readonly property bool firstOfDevice: index === 0 || CaseSetup.headers[index - 1].device !== modelData.device
-                            readonly property var placed: { CaseSetup.revision; return CaseSetup.fixtureFor(modelData.key) }
+                            readonly property var parts: { CaseSetup.revision; return CaseSetup.partsFor(modelData.key) }
+                            readonly property bool placed: parts.length > 0
                             Layout.fillWidth: true
                             spacing: 4
                             Text {
@@ -344,7 +391,8 @@ Item {
                                     spacing: 0
                                     Text { text: hrow.modelData.zone; color: Theme.tx; font.family: Theme.font; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
                                     Text {
-                                        text: hrow.modelData.leds + (hrow.modelData.leds === 1 ? " LED" : " LEDs") + " · " + (hrow.placed ? "on " + CaseSetup.kindLabel(hrow.placed.kind) : "not placed yet")
+                                        text: hrow.modelData.leds + (hrow.modelData.leds === 1 ? " LED" : " LEDs") + " · " + (hrow.parts.length > 1 ? "on " + hrow.parts.length + " parts"
+                                                 : hrow.placed ? "on " + CaseSetup.kindLabel(hrow.parts[0].kind) : "not placed yet")
                                         color: hrow.placed ? Theme.tx2 : Theme.warn; font.family: Theme.font; font.pixelSize: 11
                                         elide: Text.ElideRight; Layout.fillWidth: true
                                     }
