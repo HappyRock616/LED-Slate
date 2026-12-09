@@ -140,10 +140,46 @@ QtObject {
         return list;
     }
     function weight(f) { return f.shape === "fans" ? Math.max(1, f.n) : 1 }
+
+    // ------------------------------------------------------------ header wiring and real LEDs
+    // A board reports a fixed number of slots per header (ASRock: 80), not what is plugged in.
+    // real: how many LEDs the header really drives (0 = all slots). split: the parts hang off
+    // a splitter/hub, so each part shows the same LEDs 0..real-1 instead of one after another.
+    property var headerCfg: ({})                         // header key -> { real, split }
+    function realLeds(key) {
+        var h = header(key), c = headerCfg[key];
+        if (!h) return 0;
+        return c && c.real > 0 ? Math.min(c.real, h.leds) : h.leds;
+    }
+    function isSplit(key) { var c = headerCfg[key]; return c ? c.split === true : false }
+    function setHeaderCfg(key, field, value) {
+        var m = JSON.parse(JSON.stringify(headerCfg));
+        var c = m[key] || { real: 0, split: false };
+        c[field] = value;
+        if (!(c.real > 0) && !c.split) delete m[key]; else m[key] = c;
+        headerCfg = m;
+        changed();
+    }
+    function setReal(key, n) {
+        var h = header(key);
+        n = Math.max(0, Math.round(n));
+        if (h && n >= h.leds) n = 0;                                         // all slots = the default
+        setHeaderCfg(key, "real", n);
+    }
+    function setSplit(key, on) { setHeaderCfg(key, "split", on === true) }
+
     function segmentsFor(key) {
         var h = header(key), parts = partsFor(key), out = [];
         if (!h || parts.length === 0) return out;
-        var total = h.leds, fixed = 0, wsum = 0, i;
+        var total = realLeds(key), fixed = 0, wsum = 0, i;
+        if (isSplit(key)) {
+            // every part shows the same LEDs from the start of the header
+            for (i = 0; i < parts.length; i++) {
+                var own = parts[i].leds > 0 ? Math.min(parts[i].leds, total) : total;
+                out.push({ f: parts[i], id: parts[i].id, start: 0, count: own });
+            }
+            return out;
+        }
         for (i = 0; i < parts.length; i++) {
             if (parts[i].leds > 0) fixed += parts[i].leds;
             else wsum += weight(parts[i]);
@@ -166,7 +202,7 @@ QtObject {
     }
     function usedLeds(key) {                                                // LEDs the header's parts take
         var segs = segmentsFor(key), n = 0;
-        for (var i = 0; i < segs.length; i++) n += segs[i].count;
+        for (var i = 0; i < segs.length; i++) n = Math.max(n, segs[i].start + segs[i].count);
         return n;
     }
     function segmentOf(id) {
@@ -190,8 +226,7 @@ QtObject {
     function setLeds(id, n) {
         var f = fixture(id);
         if (!f) return;
-        var h = f.zone ? header(f.zone) : null;
-        f.leds = Math.max(0, h ? Math.min(n, h.leds) : n);                    // 0 = automatic share
+        f.leds = Math.max(0, f.zone ? Math.min(n, realLeds(f.zone)) : n);      // 0 = automatic share
         changed();
     }
     function checkSegments() {                                              // self-test: shares add up per header
@@ -199,7 +234,7 @@ QtObject {
         for (var i = 0; i < headers.length; i++) {
             var segs = segmentsFor(headers[i].key), sum = 0, manual = false;
             for (var k = 0; k < segs.length; k++) { sum += segs[k].count; if (segs[k].f.leds > 0) manual = true; }
-            if (segs.length > 0 && !manual && sum !== headers[i].leds) bad++;
+            if (segs.length > 0 && !manual && !isSplit(headers[i].key) && sum !== realLeds(headers[i].key)) bad++;
         }
         return bad;
     }
@@ -291,9 +326,10 @@ QtObject {
         revision++;
         save();
         pushLayout();
+        if (identifying) sendIdentify();                 // the end markers follow the real LED counts
     }
     function save() {
-        Backend.setSetting("caseSetup", { outline: outline, fixtures: fixtures, nextId: nextId, swapRG: swapRG });
+        Backend.setSetting("caseSetup", { outline: outline, fixtures: fixtures, nextId: nextId, swapRG: swapRG, headerCfg: headerCfg });
     }
     function load() {
         var s = Backend.setting("caseSetup", null);
@@ -302,6 +338,7 @@ QtObject {
             fixtures = JSON.parse(JSON.stringify(s.fixtures));
             nextId   = s.nextId ? s.nextId : fixtures.length + 1;
             swapRG   = s.swapRG ? JSON.parse(JSON.stringify(s.swapRG)) : ({});
+            headerCfg = s.headerCfg ? JSON.parse(JSON.stringify(s.headerCfg)) : ({});
         }
         refreshHeaders();
         pushColorOrder();
@@ -314,8 +351,10 @@ QtObject {
     function pushLayout() {
         var map = {};
         for (var i = 0; i < headers.length; i++) {
-            var segs = segmentsFor(headers[i].key);
-            if (segs.length === 0) continue;
+            var key  = headers[i].key;
+            var segs = segmentsFor(key);
+            var real = realLeds(key);
+            if (segs.length === 0 && real >= headers[i].leds) continue;
             var list = [];
             for (var k = 0; k < segs.length; k++) {
                 var g = geometry(segs[k].f);
@@ -323,7 +362,8 @@ QtObject {
                 g.count = segs[k].count;
                 list.push(g);
             }
-            map[headers[i].key] = { segments: list };
+            // real: LEDs the header really drives; the engine keeps the slots past it dark
+            map[key] = { segments: list, real: segs.length > 0 ? usedLeds(key) : real };
         }
         Backend.engine.setLayout(map);
     }
@@ -335,7 +375,14 @@ QtObject {
 
     function sendIdentify() {
         var map = {};
-        for (var i = 0; i < headers.length; i++) map[headers[i].key] = checkColor !== "" ? checkColor : headers[i].led;
+        // { color, end }: LEDs past "end" stay dark, and in identify the last real LED is a
+        // white end marker, so the user sees on the PC where LED Slate thinks the header ends
+        for (var i = 0; i < headers.length; i++) {
+            var k = headers[i].key;
+            map[k] = { color: checkColor !== "" ? checkColor : headers[i].led,
+                       end: realLeds(k) < headers[i].leds ? realLeds(k) : 0,
+                       marker: checkColor === "" };
+        }
         Backend.engine.setIdentify(identifying, map);
     }
     function setIdentify(on) {

@@ -804,7 +804,11 @@ void EffectEngine::BuildPositions(Device& d)
         \*-------------------------------------------------*/
         QVariant     entry   = layout_map.value(key + "/" + QString::number(z));
         unsigned int covered = count;
-        if(entry.isValid() && entry.toMap().contains("segments"))
+        if(entry.isValid() && entry.toMap().contains("real"))
+        {
+            covered = std::min(count, entry.toMap().value("real").toUInt());
+        }
+        else if(entry.isValid() && entry.toMap().contains("segments"))
         {
             covered = 0;
             for(const QVariant& sv : entry.toMap().value("segments").toList())
@@ -1025,10 +1029,28 @@ void EffectEngine::ApplyIdentify(const QVariantMap& colors)
     {
         RGBController* c   = d.controller;
         const QString  key = DeviceModel::Key(c);
+        /*-------------------------------------------------*\
+        | Each zone: "#rrggbb", or { color, end, marker }:  |
+        | LEDs from "end" on stay dark and, with marker,    |
+        | LED end-1 is white (red on a white header), so    |
+        | the user sees where the header's real LEDs end    |
+        \*-------------------------------------------------*/
+        auto zone_entry = [&](unsigned int z) { return colors.value(key + "/" + QString::number(z)); };
         auto zone_color = [&](unsigned int z)
         {
-            QColor q(colors.value(key + "/" + QString::number(z)).toString());
+            QVariant v = zone_entry(z);
+            QColor   q(v.typeId() == QMetaType::QVariantMap ? v.toMap().value("color").toString() : v.toString());
             return q.isValid() ? q : QColor(255, 255, 255);
+        };
+        auto zone_end = [&](unsigned int z) -> unsigned int
+        {
+            QVariant v = zone_entry(z);
+            return v.typeId() == QMetaType::QVariantMap ? v.toMap().value("end", 0).toUInt() : 0u;
+        };
+        auto zone_marker = [&](unsigned int z) -> bool
+        {
+            QVariant v = zone_entry(z);
+            return v.typeId() == QMetaType::QVariantMap && v.toMap().value("marker", false).toBool();
         };
 
         /*-------------------------------------------------*\
@@ -1082,10 +1104,21 @@ void EffectEngine::ApplyIdentify(const QVariantMap& colors)
             {
                 unsigned int start = c->GetZoneStartIndex(z);
                 unsigned int count = c->GetZoneLEDsCount(z);
-                RGBColor     color = Scale(zone_color(z), 1.0f);
+                RGBColor     color  = Scale(zone_color(z), 1.0f);
+                unsigned int end    = zone_end(z);
+                RGBColor     marker = color == ToRGBColor(255, 255, 255) ? ToRGBColor(255, 0, 0) : ToRGBColor(255, 255, 255);
                 for(unsigned int l = 0; l < count; l++)
                 {
-                    c->SetColor(start + l, Out(d, start + l, color));
+                    RGBColor out = color;
+                    if(end > 0 && l >= end)
+                    {
+                        out = ToRGBColor(0, 0, 0);
+                    }
+                    else if(end > 0 && l == end - 1 && zone_marker(z))
+                    {
+                        out = marker;
+                    }
+                    c->SetColor(start + l, Out(d, start + l, out));
                 }
             }
             c->UpdateLEDs();

@@ -238,7 +238,7 @@ Item {
                     id: canvas
                     objectName: "setupCanvas"
                     anchors.fill: parent
-                    anchors.topMargin: 58; anchors.bottomMargin: 40
+                    anchors.topMargin: 100; anchors.bottomMargin: 40
                     editable: true
                     identifyColors: true
                 }
@@ -249,11 +249,15 @@ Item {
                     readonly property var part: { CaseSetup.revision; return CaseSetup.fixture(canvas.selectedId) }
                     visible: part !== null
                     anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.topMargin: 12
-                    height: 38; width: barRow.implicitWidth + 20
+                    height: barCol.implicitHeight + 14; width: barCol.implicitWidth + 20
                     radius: 10; color: "#1B1E25"; border.width: 1; border.color: "#2A2E36"
+                    ColumnLayout {
+                    id: barCol
+                    anchors.centerIn: parent
+                    spacing: 6
                     RowLayout {
                         id: barRow
-                        anchors.centerIn: parent
+                        Layout.alignment: Qt.AlignHCenter
                         spacing: 8
                         Text { text: partBar.part ? CaseSetup.kindLabel(partBar.part.kind) : ""; color: "#F1EFE8"; font.family: Theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
                         Rectangle {
@@ -290,11 +294,45 @@ Item {
                                 onClicked: { var p = partBar.part; if (p.shape === "ring") p.x2 = Math.min(0.3, p.x2 + 0.01); else p.r = Math.min(0.15, p.r + 0.01); CaseSetup.changed() }
                             }
                         }
-                        // a header on several parts: where this part sits in the chain, and its LED share
+                        GhostButton { text: "Remove"; textColor: Theme.bad; onClicked: { CaseSetup.remove(canvas.selectedId); canvas.selectedId = -1 } }
+                    }
+                    // the header this part is on: how it's wired and how many LEDs it really drives
+                    RowLayout {
+                        id: hdrRow
+                        readonly property string key: partBar.part && partBar.part.zone ? partBar.part.zone : ""
+                        readonly property bool split: { CaseSetup.revision; return key !== "" && CaseSetup.isSplit(key) }
+                        readonly property int real: { CaseSetup.revision; return key !== "" ? CaseSetup.realLeds(key) : 0 }
+                        readonly property int slots: chip.h ? chip.h.leds : 0
+                        visible: key !== ""
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 8
+                        Seg {
+                            onStage: true
+                            model: [ { value: false, label: "Chained" }, { value: true, label: "Split" } ]
+                            current: hdrRow.split
+                            onPicked: (v) => CaseSetup.setSplit(hdrRow.key, v)
+                        }
+                        Row {
+                            spacing: 4
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: "Header LEDs"; color: "#9A9890"; font.family: Theme.font; font.pixelSize: 12; rightPadding: 2 }
+                            StepButton { label: "−"; repeat: true; onClicked: CaseSetup.setReal(hdrRow.key, Math.max(1, hdrRow.real - 1)) }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter; width: 66; horizontalAlignment: Text.AlignHCenter
+                                text: hdrRow.real < hdrRow.slots ? hdrRow.real + " of " + hdrRow.slots : "all " + hdrRow.slots
+                                color: hdrRow.real < hdrRow.slots ? "#F1EFE8" : "#C9C7C0"; font.family: Theme.font; font.pixelSize: 12
+                            }
+                            StepButton { label: "+"; repeat: true; onClicked: CaseSetup.setReal(hdrRow.key, hdrRow.real + 1) }
+                            StepButton {
+                                visible: hdrRow.real < hdrRow.slots
+                                implicitWidth: 36; label: "All"
+                                onClicked: CaseSetup.setReal(hdrRow.key, 0)
+                            }
+                        }
+                        // chained header on several parts: where this part sits in the chain, and its LED share
                         Row {
                             id: chainCtl
                             readonly property var sg: { CaseSetup.revision; return partBar.part ? CaseSetup.segmentOf(partBar.part.id) : null }
-                            visible: sg !== null && sg.of > 1
+                            visible: sg !== null && sg.of > 1 && !hdrRow.split
                             spacing: 4
                             StepButton { label: "‹"; opacity: chainCtl.sg && chainCtl.sg.index > 0 ? 1 : 0.35; onClicked: CaseSetup.moveInChain(canvas.selectedId, -1) }
                             Text {
@@ -308,7 +346,7 @@ Item {
                             id: ledCtl
                             readonly property var sg: chainCtl.sg
                             readonly property bool manual: partBar.part !== null && partBar.part.leds > 0
-                            visible: sg !== null                // every placed part: how many LEDs it really has
+                            visible: sg !== null && sg.of > 1 && !hdrRow.split
                             spacing: 4
                             StepButton { label: "−"; repeat: true; onClicked: CaseSetup.setLeds(canvas.selectedId, Math.max(1, ledCtl.sg.count - 1)) }
                             Text {
@@ -323,7 +361,7 @@ Item {
                                 onClicked: CaseSetup.setLeds(canvas.selectedId, 0)
                             }
                         }
-                        GhostButton { text: "Remove"; textColor: Theme.bad; onClicked: { CaseSetup.remove(canvas.selectedId); canvas.selectedId = -1 } }
+                    }
                     }
                 }
 
@@ -334,7 +372,7 @@ Item {
                     text: CaseSetup.fixtures.length === 0
                           ? "Start by dragging parts from the left onto the case, or press Add usual parts."
                           : partBar.part !== null && partBar.part.zone
-                          ? "Set LEDs to the number this part really has (fans usually have 8 to 16, the box or the maker's site says). A header's LEDs past its last part stay dark, and effects run only over the real ones."
+                          ? "Chained: the parts run one after another on the cable. Split: they hang off a splitter or hub and all show the same LEDs. Then change Header LEDs until the WHITE LED on your PC sits on the last LED (of the last part if chained, of every part if split). LEDs past it stay dark."
                           : "Your PC is lighting each header in its own colour right now. Drag a header from the right onto each part that glows in that colour. A header on several parts shares its LEDs between them in chain order."
                     color: "#9A9890"; font.family: Theme.font; font.pixelSize: 11
                 }

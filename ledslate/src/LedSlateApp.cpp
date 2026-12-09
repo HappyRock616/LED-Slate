@@ -579,6 +579,67 @@ void LedSlateApp::RunSelfTest()
                             qWarning("Self-test LED counts: header uses %d LEDs after setting its parts to 3 + 2, expected 5", used);
                         }
                         Diagnostics::Log(QString("Self-test LED counts: parts set to 3 + 2, header uses %1 of %2 LEDs").arg(used).arg(leds));
+
+                        /*---------------------------------*\
+                        | Split header (fans on a hub): both |
+                        | parts show LEDs 0..3; identify    |
+                        | lights 0..2 in the header colour, |
+                        | LED 3 white, the rest dark        |
+                        \*---------------------------------*/
+                        QMetaObject::invokeMethod(setup, "setLeds", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, segs[0].toMap().value("id")), Q_ARG(QVariant, 0));
+                        QMetaObject::invokeMethod(setup, "setLeds", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, segs[1].toMap().value("id")), Q_ARG(QVariant, 0));
+                        QMetaObject::invokeMethod(setup, "setSplit", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, key), Q_ARG(QVariant, true));
+                        QMetaObject::invokeMethod(setup, "setReal",  Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, key), Q_ARG(QVariant, 4));
+                        QVariantList split_segs = call("segmentsFor", key).toList();
+                        bool split_ok = split_segs.size() == 2;
+                        for(const QVariant& s : split_segs)
+                        {
+                            split_ok = split_ok && s.toMap().value("start").toInt() == 0 && s.toMap().value("count").toInt() == 4;
+                        }
+                        QColor want(call("ledColorFor", key).toString());
+                        RGBController* zc = nullptr;
+                        unsigned int   zs = 0;
+                        for(RGBController* c : ResourceManager::get()->GetRGBControllers())
+                        {
+                            for(unsigned int z = 0; z < c->GetZoneCount(); z++)
+                            {
+                                if(backend->devices()->Key(c) + "/" + QString::number(z) == key) { zc = c; zs = c->GetZoneStartIndex(z); }
+                            }
+                        }
+                        auto marker_ok = [&]()
+                        {
+                            if(!zc) return false;
+                            RGBColor head = ToRGBColor(want.red(), want.green(), want.blue());
+                            RGBColor mark = head == ToRGBColor(255, 255, 255) ? ToRGBColor(255, 0, 0) : ToRGBColor(255, 255, 255);
+                            for(unsigned int l = 0; l < (unsigned int)leds; l++)
+                            {
+                                RGBColor expect = l < 3 ? head : (l == 3 ? mark : ToRGBColor(0, 0, 0));
+                                if(zc->GetColor(zs + l) != expect) return false;
+                            }
+                            return true;
+                        };
+                        QElapsedTimer mw;
+                        mw.start();
+                        while(!marker_ok() && mw.elapsed() < 1500)
+                        {
+                            QThread::msleep(10);
+                        }
+                        const bool mark_ok = marker_ok();
+                        if(!split_ok || !mark_ok)
+                        {
+                            qWarning("Self-test split header: segments %s, end marker on the LEDs %s", split_ok ? "OK" : "wrong", mark_ok ? "OK" : "wrong");
+                        }
+                        Diagnostics::Log(QString("Self-test split header: both parts show LEDs 0-3 %1, white end marker at LED 4 of 10 %2 (%3 ms)")
+                                             .arg(split_ok ? "OK" : "WRONG", mark_ok ? "OK" : "WRONG").arg(mw.elapsed()));
+                        canvas->setProperty("selectedId", segs[1].toMap().value("id"));
+                        QString split_file = QString("%1/%2c_devices-split-header-end-marker.png").arg(shots).arg(*index, 2, 10, QChar('0'));
+                        window->grabWindow().save(split_file);
+
+                        // back to chained 3 + 2 for the rest of the test
+                        QMetaObject::invokeMethod(setup, "setSplit", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, key), Q_ARG(QVariant, false));
+                        QMetaObject::invokeMethod(setup, "setReal",  Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, key), Q_ARG(QVariant, 0));
+                        QMetaObject::invokeMethod(setup, "setLeds", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, segs[0].toMap().value("id")), Q_ARG(QVariant, 3));
+                        QMetaObject::invokeMethod(setup, "setLeds", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, segs[1].toMap().value("id")), Q_ARG(QVariant, 2));
                     }
                     canvas->setProperty("selectedId", segs.size() == 2 ? segs[1].toMap().value("id") : QVariant(-1));
                     QString after_file = QString("%1/%2b_devices-one-header-two-parts.png").arg(shots).arg(*index, 2, 10, QChar('0'));

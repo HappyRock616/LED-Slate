@@ -167,7 +167,8 @@ Item {
                             if (!part.assigned) return "Drop a header here";
                             var h = CaseSetup.header(part.zone), sg = CaseSetup.segmentOf(part.f.id);
                             var name = h ? h.zone : "?";
-                            if (sg && sg.of > 1) name += "  ·  " + (sg.index + 1) + " of " + sg.of + "  ·  " + sg.count + " LEDs";
+                            if (sg && CaseSetup.isSplit(part.zone)) name += "  ·  split  ·  " + sg.count + " LEDs";
+                            else if (sg && sg.of > 1) name += "  ·  " + (sg.index + 1) + " of " + sg.of + "  ·  " + sg.count + " LEDs";
                             else if (sg && part.f.leds > 0) name += "  ·  " + sg.count + " LEDs";
                             return name;
                         }
@@ -256,6 +257,7 @@ Item {
                         // one slice of the header's LEDs per part it lights, in chain order
                         readonly property var segs: { cv.rev; return CaseSetup.segmentsFor(key) }
                         readonly property color ident: { cv.rev; return CaseSetup.colorFor(key) }
+                        readonly property int real: { cv.rev; return CaseSetup.realLeds(key) }      // white end marker, as on the PC
                         anchors.fill: parent
                         Repeater {
                             model: zone.segs.length
@@ -273,10 +275,15 @@ Item {
                                         required property int index
                                         readonly property var p: { cv.rev; return cv.shapePoint(seg.e, index, seg.shown) }
                                         readonly property real size: Math.max(4, Math.min(9, box.width / 95))
-                                        readonly property int led: zone.modelData.start + seg.s.start + Math.floor(index * seg.count / Math.max(1, seg.shown))
+                                        readonly property int local: seg.s.start + (index === seg.shown - 1 ? seg.count - 1 : Math.floor(index * seg.count / Math.max(1, seg.shown)))
+                                        readonly property int led: zone.modelData.start + local
+                                        readonly property bool endMarker: zone.real < zone.modelData.leds && local === zone.real - 1
                                         width: size; height: size; radius: size / 2
                                         x: box.px(p.x) - size / 2; y: box.py(p.y) - size / 2
-                                        color: cv.identifyColors ? zone.ident : (led < dev.ledColors.length ? dev.ledColors[led] : "#222")
+                                        color: cv.identifyColors ? (endMarker ? (Qt.colorEqual(zone.ident, "white") ? "#FF0000" : "#FFFFFF") : zone.ident)
+                                                                 : (led < dev.ledColors.length ? dev.ledColors[led] : "#222")
+                                        border.width: cv.identifyColors && endMarker ? 2 : 0
+                                        border.color: "#0E0F12"
                                     }
                                 }
                             }
