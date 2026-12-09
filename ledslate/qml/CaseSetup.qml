@@ -1,0 +1,218 @@
+pragma Singleton
+import QtQuick
+import LedSlate
+
+// The user's case: which outline, which parts sit where, and which lighting header (zone)
+// drives each part. Set up on the Devices tab, saved in the "caseSetup" setting, drawn by the
+// Lighting tab's case view and handed to the effect engine as LED positions.
+QtObject {
+    id: setup
+
+    readonly property real aspect: 1.25                 // matches EffectEngine::CASE_ASPECT
+    property string outline: "dual"
+    property var fixtures: []                           // { id, kind, shape, x1, y1, x2, y2, r, n, zone }
+    property int nextId: 1
+    property int revision: 0                            // bumped on every change, so views redraw
+    property var headers: []                            // { key, device, zone, leds, color }
+    property bool identifying: false
+
+    readonly property var outlines: [
+        { value: "dual",  label: "Dual chamber", note: "Glass front and side, fans up the side and along the bottom" },
+        { value: "tower", label: "Mid tower",    note: "Fans in the front, top and rear, PSU shroud at the bottom" },
+        { value: "plain", label: "Plain",        note: "Just the outline, place everything yourself" }
+    ]
+    readonly property var kinds: [
+        { kind: "fan",    label: "Fan" },
+        { kind: "fanrow", label: "Fan row" },
+        { kind: "strip",  label: "LED strip" },
+        { kind: "gpu",    label: "GPU light" },
+        { kind: "ram",    label: "RAM stick" },
+        { kind: "pump",   label: "Pump / cooler" },
+        { kind: "spot",   label: "Logo / spot" }
+    ]
+    function kindLabel(k) {
+        for (var i = 0; i < kinds.length; i++) if (kinds[i].kind === k) return kinds[i].label;
+        return k;
+    }
+
+    // Twelve colours that are easy to tell apart on real LEDs; more headers get spaced hues
+    readonly property var identColors: [
+        "#FF1E1E", "#00E040", "#1E5BFF", "#FFE000", "#FF00D0", "#00E5FF",
+        "#FF7A00", "#8A2BFF", "#B4FF00", "#FF5C8A", "#FFFFFF", "#00A884"
+    ]
+    function identColor(i) {
+        if (i < identColors.length) return identColors[i];
+        return "" + Qt.hsva(((i - identColors.length) * 0.618 + 0.05) % 1, 0.9, 1, 1);
+    }
+
+    // ------------------------------------------------------------ headers (every zone)
+    function refreshHeaders() {
+        var out = [], m = Backend.devices, n = 0;
+        for (var row = 0; row < m.count; row++) {
+            var idx = m.index(row, 0);
+            var key = m.data(idx, 268), name = m.data(idx, 257), zones = m.data(idx, 262);
+            for (var z = 0; z < zones.length; z++)
+                out.push({ key: key + "/" + z, device: name, zone: zones[z].name, leds: zones[z].leds, color: identColor(n++) });
+        }
+        headers = out;
+        revision++;
+        if (identifying) sendIdentify();
+    }
+    function header(key) {
+        for (var i = 0; i < headers.length; i++) if (headers[i].key === key) return headers[i];
+        return null;
+    }
+    function colorFor(key) { var h = header(key); return h ? h.color : "#808080"; }
+
+    // ------------------------------------------------------------ fixtures
+    function fixture(id) {
+        for (var i = 0; i < fixtures.length; i++) if (fixtures[i].id === id) return fixtures[i];
+        return null;
+    }
+    function fixtureFor(key) {
+        for (var i = 0; i < fixtures.length; i++) if (fixtures[i].zone === key) return fixtures[i];
+        return null;
+    }
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
+
+    function make(kind, cx, cy) {
+        var e;
+        if (kind === "fan")         e = { shape: "ring", x1: cx, y1: cy, x2: 0.075, y2: 0 };
+        else if (kind === "pump")   e = { shape: "ring", x1: cx, y1: cy, x2: 0.045, y2: 0 };
+        else if (kind === "fanrow") e = { shape: "fans", x1: clamp(cx - 0.17, 0, 1), y1: cy, x2: clamp(cx + 0.17, 0, 1), y2: cy, r: 0.075, n: 3 };
+        else if (kind === "ram")    e = { shape: "line", x1: cx, y1: clamp(cy - 0.1, 0, 1), x2: cx, y2: clamp(cy + 0.1, 0, 1) };
+        else if (kind === "spot")   e = { shape: "line", x1: clamp(cx - 0.03, 0, 1), y1: cy, x2: clamp(cx + 0.03, 0, 1), y2: cy };
+        else if (kind === "gpu")    e = { shape: "line", x1: clamp(cx - 0.24, 0, 1), y1: cy, x2: clamp(cx + 0.24, 0, 1), y2: cy };
+        else                        e = { shape: "line", x1: clamp(cx - 0.18, 0, 1), y1: cy, x2: clamp(cx + 0.18, 0, 1), y2: cy };
+        e.kind = kind;
+        e.zone = "";
+        if (e.r === undefined) e.r = 0.075;
+        if (e.n === undefined) e.n = 1;
+        return e;
+    }
+
+    function add(kind, cx, cy) {
+        var e = make(kind, cx, cy);
+        e.id = nextId++;
+        var list = fixtures.slice();
+        list.push(e);
+        fixtures = list;
+        changed();
+        return e.id;
+    }
+    function remove(id) {
+        fixtures = fixtures.filter(function (f) { return f.id !== id });
+        changed();
+    }
+    function assign(id, key) {
+        for (var i = 0; i < fixtures.length; i++)
+            if (fixtures[i].zone === key) fixtures[i].zone = "";       // a header drives one part
+        var f = fixture(id);
+        if (f) f.zone = key;
+        changed();
+    }
+    function unassign(id) {
+        var f = fixture(id);
+        if (f) f.zone = "";
+        changed();
+    }
+    function setOutline(o) {
+        outline = o;
+        changed();
+    }
+    function clearAll() {
+        fixtures = [];
+        changed();
+    }
+
+    // The usual parts of each outline, unassigned: the user then drops headers on them
+    function fillPreset() {
+        var list = fixtures.slice();
+        function put(kind, over) {
+            var e = make(kind, 0.5, 0.5);
+            for (var k in over) e[k] = over[k];
+            e.id = nextId++;
+            list.push(e);
+        }
+        if (outline === "dual") {
+            put("fanrow", { x1: 0.87, y1: 0.19, x2: 0.87, y2: 0.77, r: 0.085, n: 3 });
+            put("fanrow", { x1: 0.20, y1: 0.86, x2: 0.64, y2: 0.86, r: 0.085, n: 3 });
+            put("gpu",    { x1: 0.14, y1: 0.665, x2: 0.66, y2: 0.665 });
+            put("pump",   { x1: 0.31, y1: 0.225, x2: 0.045 });
+        } else if (outline === "tower") {
+            put("fanrow", { x1: 0.88, y1: 0.20, x2: 0.88, y2: 0.70, r: 0.08, n: 3 });
+            put("fanrow", { x1: 0.36, y1: 0.075, x2: 0.56, y2: 0.075, r: 0.055, n: 2 });
+            put("fan",    { x1: 0.07, y1: 0.22, x2: 0.055 });
+            put("gpu",    { x1: 0.16, y1: 0.665, x2: 0.62, y2: 0.665 });
+            put("pump",   { x1: 0.33, y1: 0.26, x2: 0.045 });
+        }
+        fixtures = list;
+        changed();
+    }
+
+    // ------------------------------------------------------------ saving and the engine
+    function changed() {
+        revision++;
+        save();
+        pushLayout();
+    }
+    function save() {
+        Backend.setSetting("caseSetup", { outline: outline, fixtures: fixtures, nextId: nextId });
+    }
+    function load() {
+        var s = Backend.setting("caseSetup", null);
+        if (s && s.fixtures) {
+            outline  = s.outline ? s.outline : "dual";
+            fixtures = JSON.parse(JSON.stringify(s.fixtures));
+            nextId   = s.nextId ? s.nextId : fixtures.length + 1;
+        }
+        refreshHeaders();
+        pushLayout();
+    }
+    function geometry(f) {
+        return { shape: f.shape, x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2, r: f.r, n: f.n };
+    }
+    function pushLayout() {
+        var map = {};
+        for (var i = 0; i < fixtures.length; i++)
+            if (fixtures[i].zone) map[fixtures[i].zone] = geometry(fixtures[i]);
+        Backend.engine.setLayout(map);
+    }
+    function assignedCount() {
+        var n = 0;
+        for (var i = 0; i < fixtures.length; i++) if (fixtures[i].zone) n++;
+        return n;
+    }
+
+    function sendIdentify() {
+        var map = {};
+        for (var i = 0; i < headers.length; i++) map[headers[i].key] = headers[i].color;
+        Backend.engine.setIdentify(identifying, map);
+    }
+    function setIdentify(on) {
+        if (identifying === on) return;
+        identifying = on;
+        sendIdentify();
+    }
+
+    // Self-test: the dual outline's usual parts, with the ASRock-style headers dropped on the
+    // two fan rows and the first GPU zone on the GPU light. Returns how many parts got a header.
+    function selfTestSetup() {
+        outline = "dual";
+        fixtures = [];
+        fillPreset();
+        for (var i = 0; i < headers.length; i++) {
+            var h = headers[i];
+            if (h.zone === "Addressable Header 1") assign(fixtures[0].id, h.key);
+            else if (h.zone === "Addressable Header 2") assign(fixtures[1].id, h.key);
+            else if (/GPU/.test(h.device) && !fixtures[2].zone) assign(fixtures[2].id, h.key);
+        }
+        return assignedCount();
+    }
+
+    property Connections deviceWatch: Connections {
+        target: Backend.devices
+        function onCountChanged() { setup.refreshHeaders(); setup.pushLayout(); }
+    }
+    Component.onCompleted: load()
+}

@@ -15,6 +15,9 @@
 #include <QApplication>
 
 #include "OpenRGBDialog.h"
+#ifdef LEDSLATE_UI
+#include "LedSlateApp.h"
+#endif
 
 #ifdef __APPLE__
 #include "macutils.h"
@@ -89,6 +92,19 @@ int startup(int argc, char* argv[], unsigned int ret_flags)
         QApplication a(argc, argv);
         QGuiApplication::setDesktopFileName("org.openrgb.OpenRGB");
         LOG_TRACE("[startup] QApplication created");
+
+#ifdef LEDSLATE_UI
+        /*-------------------------------------------------*\
+        | LED Slate: start the new user interface unless    |
+        | LEDSLATE_CLASSIC=1 asks for the stock OpenRGB one |
+        \*-------------------------------------------------*/
+        if(qEnvironmentVariableIntValue("LEDSLATE_CLASSIC") != 1)
+        {
+            LedSlateApp ledslate;
+            ledslate.Start(ret_flags & RET_FLAG_START_MINIMIZED);
+            return a.exec();
+        }
+#endif
 
         /*-------------------------------------------------*\
         | Main UI widget                                    |

@@ -26,6 +26,9 @@
 #include "DetectionManager.h"
 #include "ResourceManager.h"
 #include "StringUtils.h"
+#ifdef LEDSLATE_UI
+#include "SingleInstance.h"
+#endif
 
 using namespace std::chrono_literals;
 
@@ -578,6 +581,17 @@ static int common_main(int argc, char* argv[])
         | return flags                                      |
         \*-------------------------------------------------*/
         ret_flags = cli_pre_detection(argc, argv);
+
+#ifdef LEDSLATE_UI
+        /*-------------------------------------------------*\
+        | LED Slate runs once: a second launch shows the    |
+        | running copy's window and exits before detection  |
+        \*-------------------------------------------------*/
+        if((ret_flags & RET_FLAG_START_GUI) && SingleInstance::AnotherIsRunning())
+        {
+            return EXIT_SUCCESS;
+        }
+#endif
     }
 
     /*-----------------------------------------------------*\

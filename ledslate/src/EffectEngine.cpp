@@ -1,0 +1,869 @@
+/*---------------------------------------------------------*\
+| EffectEngine.cpp                                          |
+|                                                           |
+|   LED Slate: software lighting effects.                   |
+|                                                           |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
+\*---------------------------------------------------------*/
+
+#include "EffectEngine.h"
+#include "DeviceModel.h"
+
+#include <QMetaObject>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <random>
+#include "RGBController.h"
+#include "Diagnostics.h"
+
+static constexpr float PI = 3.14159265f;
+
+static float Fract(float v)
+{
+    return v - std::floor(v);
+}
+
+EffectEngine::EffectEngine(DeviceModel* m, QObject* parent) : QObject(parent), model(m)
+{
+}
+
+EffectEngine::~EffectEngine()
+{
+    Pause();
+}
+
+/*---------------------------------------------------------*\
+| Properties                                                |
+\*---------------------------------------------------------*/
+QString EffectEngine::effect() const
+{
+    std::lock_guard<std::mutex> lock(params_mutex);
+    return effect_name;
+}
+
+QVariantList EffectEngine::colors() const
+{
+    std::lock_guard<std::mutex> lock(params_mutex);
+    QVariantList list;
+    for(const QColor& c : palette)
+    {
+        list.append(c);
+    }
+    return list;
+}
+
+QString EffectEngine::direction() const
+{
+    std::lock_guard<std::mutex> lock(params_mutex);
+    return direction_name;
+}
+
+QStringList EffectEngine::effects() const
+{
+    return { "static", "breathing", "wave", "spectrum", "chase", "stars" };
+}
+
+void EffectEngine::setEffect(const QString& e)
+{
+    {
+        std::lock_guard<std::mutex> lock(params_mutex);
+        if(effect_name == e || !effects().contains(e))
+        {
+            return;
+        }
+        effect_name = e;
+    }
+    ParamsChanged();
+}
+
+void EffectEngine::setColors(const QVariantList& c)
+{
+    std::vector<QColor> next;
+    for(const QVariant& v : c)
+    {
+        QColor col = v.value<QColor>();
+        if(col.isValid())
+        {
+            next.push_back(col);
+        }
+    }
+    if(next.empty())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(params_mutex);
+        palette = next;
+    }
+    ParamsChanged();
+}
+
+void EffectEngine::setSpeed(int s)
+{
+    speed_value = std::clamp(s, 0, 100);
+    ParamsChanged();
+}
+
+void EffectEngine::setBrightness(int b)
+{
+    brightness_value = std::clamp(b, 0, 100);
+    ParamsChanged();
+}
+
+void EffectEngine::setMaster(int m)
+{
+    master_value = std::clamp(m, 0, 100);
+    ParamsChanged();
+}
+
+void EffectEngine::setDirection(const QString& d)
+{
+    {
+        std::lock_guard<std::mutex> lock(params_mutex);
+        direction_name = d;
+    }
+    ParamsChanged();
+}
+
+void EffectEngine::setLightsOn(bool on)
+{
+    lights_on = on;
+    ParamsChanged();
+}
+
+void EffectEngine::setRunOnPc(bool pc)
+{
+    run_on_pc = pc;
+    ParamsChanged();
+}
+
+void EffectEngine::setFps(int f)
+{
+    fps_value = std::clamp(f, 5, 60);
+    emit changed();
+}
+
+void EffectEngine::ParamsChanged()
+{
+    hw_dirty = true;
+    if(held)
+    {
+        /*-------------------------------------------------*\
+        | The user changed something after loading a        |
+        | profile: LED Slate takes the lights back          |
+        \*-------------------------------------------------*/
+        held = false;
+        Resume();
+    }
+    emit changed();
+}
+
+void EffectEngine::Hold()
+{
+    Pause();
+    held = true;
+}
+
+/*---------------------------------------------------------*\
+| Start / stop                                              |
+\*---------------------------------------------------------*/
+void EffectEngine::Pause()
+{
+    running = false;
+    if(worker.joinable())
+    {
+        worker.join();
+    }
+}
+
+void EffectEngine::Resume()
+{
+    Pause();
+    if(held)
+    {
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(devices_mutex);
+        devices.clear();
+
+        const std::vector<RGBController*>& list = model->Controllers();
+        std::mt19937 rng(1234);
+        std::uniform_real_distribution<float> uni(0.0f, 1.0f);
+
+        /*-------------------------------------------------*\
+        | First layout: one row per device, LEDs spread     |
+        | left to right. The canvas Arrange mode replaces   |
+        | this with real positions later.                   |
+        \*-------------------------------------------------*/
+        for(std::size_t i = 0; i < list.size(); i++)
+        {
+            Device d;
+            d.controller  = list[i];
+            d.row         = (int)i;
+            d.direct_mode = DeviceModel::FindDirectMode(list[i]);
+            unsigned int n = list[i]->GetLEDCount();
+            for(unsigned int l = 0; l < n; l++)
+            {
+                d.x.push_back(n > 1 ? (float)l / (float)(n - 1) : 0.5f);
+                d.y.push_back(((float)i + 0.5f) / (float)list.size());
+                d.seed.push_back(uni(rng));
+            }
+            BuildPositions(d);
+            devices.push_back(d);
+        }
+    }
+
+    hw_dirty = true;
+    running  = true;
+    worker   = std::thread(&EffectEngine::Run, this);
+}
+
+/*---------------------------------------------------------*\
+| Helpers                                                   |
+\*---------------------------------------------------------*/
+QColor EffectEngine::Sample(const std::vector<QColor>& pal, float t) const
+{
+    if(pal.size() == 1)
+    {
+        return pal[0];
+    }
+    t = Fract(t) * (float)pal.size();
+    int   i = (int)t % (int)pal.size();
+    int   j = (i + 1) % (int)pal.size();
+    float k = t - std::floor(t);
+    const QColor& a = pal[i];
+    const QColor& b = pal[j];
+    return QColor::fromRgbF(a.redF()   + (b.redF()   - a.redF())   * k,
+                            a.greenF() + (b.greenF() - a.greenF()) * k,
+                            a.blueF()  + (b.blueF()  - a.blueF())  * k);
+}
+
+static RGBColor Scale(const QColor& c, float k)
+{
+    k = std::clamp(k, 0.0f, 1.0f);
+    unsigned int r = (unsigned int)std::lround(c.red()   * k);
+    unsigned int g = (unsigned int)std::lround(c.green() * k);
+    unsigned int b = (unsigned int)std::lround(c.blue()  * k);
+    return ToRGBColor(r, g, b);
+}
+
+static int FindMode(RGBController* c, const QStringList& names)
+{
+    for(const QString& want : names)
+    {
+        for(unsigned int m = 0; m < c->GetModeCount(); m++)
+        {
+            if(QString::fromStdString(c->GetModeName(m)).compare(want, Qt::CaseInsensitive) == 0)
+            {
+                return (int)m;
+            }
+        }
+    }
+    return -1;
+}
+
+static unsigned int MapRange(unsigned int lo, unsigned int hi, int percent)
+{
+    double v = (double)lo + ((double)hi - (double)lo) * (double)percent / 100.0;
+    return (unsigned int)std::lround(v);
+}
+
+static bool TakesColors(RGBController* c, int mode)
+{
+    unsigned int flags = c->GetModeFlags(mode);
+    return (flags & MODE_FLAG_HAS_PER_LED_COLOR) || ((flags & MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) && c->GetModeColorsMax(mode) > 0);
+}
+
+/*---------------------------------------------------------*\
+| A palette that spans most of the colour wheel (Rainbow)   |
+| is happy with a device's own colour-cycling modes; any    |
+| other palette needs a mode that takes its colours         |
+\*---------------------------------------------------------*/
+static bool IsRainbow(const std::vector<QColor>& pal)
+{
+    if(pal.size() < 5)
+    {
+        return false;
+    }
+    bool sector[6] = { false };
+    for(const QColor& c : pal)
+    {
+        if(c.hsvSaturationF() > 0.5f && c.hsvHueF() >= 0.0f)
+        {
+            sector[std::min(5, (int)(c.hsvHueF() * 6.0f))] = true;
+        }
+    }
+    int covered = 0;
+    for(bool s : sector)
+    {
+        covered += s ? 1 : 0;
+    }
+    return covered >= 5;
+}
+
+/*---------------------------------------------------------*\
+| Built-in modes for devices that can't follow PC effects,  |
+| and the one-time setup for devices that can               |
+\*---------------------------------------------------------*/
+void EffectEngine::ApplyHardwareModes()
+{
+    QString             fx;
+    std::vector<QColor> pal;
+    QVariantMap         ident;
+    {
+        std::lock_guard<std::mutex> lock(params_mutex);
+        fx    = effect_name;
+        pal   = palette;
+        ident = identify_map;
+    }
+    if(identify_on)
+    {
+        std::lock_guard<std::mutex> lock(devices_mutex);
+        ApplyIdentify(ident);
+        return;
+    }
+    const bool  on     = lights_on;
+    const bool  pc     = run_on_pc;
+    const float bright = (float)brightness_value * (float)master_value / 10000.0f;
+    const bool  rainbow = IsRainbow(pal);
+
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    for(Device& d : devices)
+    {
+        RGBController* c = d.controller;
+
+        if(pc && d.direct_mode >= 0)
+        {
+            /*---------------------------------------------*\
+            | Always send the full mode switch once, even   |
+            | if the device already reports Direct: some    |
+            | drivers (ASRock Polychrome USB) only apply    |
+            | their anti-flicker setup in UpdateMode        |
+            \*---------------------------------------------*/
+            if(!d.engaged || c->GetActiveMode() != d.direct_mode)
+            {
+                c->SetActiveMode(d.direct_mode);
+                c->UpdateMode();
+                mode_apply_count++;
+                Diagnostics::Log(QString("Engine: %1 -> Direct (per-LED from this PC)").arg(QString::fromStdString(c->GetName())));
+            }
+            d.engaged     = true;
+            d.warned_mode = false;
+            if(!on || fx == "static")
+            {
+                c->SetAllColors(on ? Scale(pal[0], bright) : ToRGBColor(0, 0, 0));
+                c->UpdateLEDs();
+            }
+            int row = d.row;
+            QMetaObject::invokeMethod(model, [this, row]() { model->SetFallbackMode(row, QString()); }, Qt::QueuedConnection);
+            continue;
+        }
+
+        /*-------------------------------------------------*\
+        | Pick the closest built-in mode                    |
+        \*-------------------------------------------------*/
+        int mode = -1;
+        if(!on)
+        {
+            mode = FindMode(c, { "Off" });
+            if(mode < 0)
+            {
+                mode = FindMode(c, { "Static", "Direct" });
+            }
+        }
+        else if(fx == "static")    mode = FindMode(c, { "Static", "Direct" });
+        else if(fx == "breathing") mode = FindMode(c, { "Breathing", "Breath", "Pulse", "Pulsing", "Fade" });
+        else if(fx == "wave")      mode = FindMode(c, { "Wave", "Rainbow Wave", "Color Wave", "Rainbow", "Spectrum Cycle" });
+        else if(fx == "spectrum")  mode = FindMode(c, { "Spectrum Cycle", "Spectrum", "Color Cycle", "Rainbow", "Cycle" });
+        else if(fx == "chase")     mode = FindMode(c, { "Chase", "Marquee", "Comet", "Running", "Scan", "Slide", "Rainbow (circuit)" });
+        else if(fx == "stars")     mode = FindMode(c, { "Twinkle", "Starry Night", "Random", "Sparkle", "Flash" });
+        if(mode < 0)
+        {
+            mode = FindMode(c, { "Static" });
+        }
+
+        /*-------------------------------------------------*\
+        | Keep the palette: if the closest mode ignores     |
+        | colours (Wave, Rainbow...), use a calm colour     |
+        | mode instead, unless the palette is a rainbow     |
+        \*-------------------------------------------------*/
+        if(on && mode >= 0 && fx != "spectrum" && !rainbow && !TakesColors(c, mode))
+        {
+            int alt = -1;
+            if(fx != "static")
+            {
+                alt = FindMode(c, { "Breathing", "Breath", "Pulse", "Pulsing", "Fade" });
+                if(alt >= 0 && !TakesColors(c, alt))
+                {
+                    alt = -1;
+                }
+            }
+            if(alt < 0)
+            {
+                alt = FindMode(c, { "Static", "Direct" });
+                if(alt >= 0 && !TakesColors(c, alt))
+                {
+                    alt = -1;
+                }
+            }
+            if(alt >= 0)
+            {
+                mode = alt;
+            }
+        }
+        if(mode < 0)
+        {
+            continue;
+        }
+
+        unsigned int flags = c->GetModeFlags(mode);
+        QColor       first = on ? pal[0] : QColor(0, 0, 0);
+
+        if((flags & MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) && c->GetModeColorsMax(mode) > 0)
+        {
+            unsigned int count = std::clamp((unsigned int)pal.size(), c->GetModeColorsMin(mode), c->GetModeColorsMax(mode));
+            c->SetModeColorMode(mode, MODE_COLORS_MODE_SPECIFIC);
+            c->SetModeColorsCount(mode, count);
+            for(unsigned int i = 0; i < count; i++)
+            {
+                c->SetModeColor(mode, i, Scale(on ? pal[i % pal.size()] : first, 1.0f));
+            }
+        }
+        else if(flags & MODE_FLAG_HAS_PER_LED_COLOR)
+        {
+            c->SetModeColorMode(mode, MODE_COLORS_PER_LED);
+        }
+        if(flags & MODE_FLAG_HAS_SPEED)
+        {
+            c->SetModeSpeed(mode, MapRange(c->GetModeSpeedMin(mode), c->GetModeSpeedMax(mode), speed_value));
+        }
+        if(flags & MODE_FLAG_HAS_BRIGHTNESS)
+        {
+            c->SetModeBrightness(mode, MapRange(c->GetModeBrightnessMin(mode), c->GetModeBrightnessMax(mode), (int)std::lround(bright * 100.0f)));
+        }
+
+        c->SetActiveMode(mode);
+        c->UpdateMode();
+        d.engaged = false;
+        mode_apply_count++;
+        Diagnostics::Log(QString("Engine: %1 -> built-in mode '%2'").arg(QString::fromStdString(c->GetName()), QString::fromStdString(c->GetModeName(mode))));
+
+        if(flags & MODE_FLAG_HAS_PER_LED_COLOR)
+        {
+            /*---------------------------------------------*\
+            | Spread the palette: zone z starts on colour z |
+            | and LEDs alternate after that. Devices that   |
+            | take one colour per zone (ASRock USB) show a  |
+            | different palette colour on each header       |
+            \*---------------------------------------------*/
+            const float k = (flags & MODE_FLAG_HAS_BRIGHTNESS) ? 1.0f : bright;
+            if(!on)
+            {
+                c->SetAllColors(ToRGBColor(0, 0, 0));
+            }
+            else
+            {
+                for(unsigned int z = 0; z < c->GetZoneCount(); z++)
+                {
+                    unsigned int start = c->GetZoneStartIndex(z);
+                    unsigned int count = c->GetZoneLEDsCount(z);
+                    for(unsigned int l = 0; l < count; l++)
+                    {
+                        c->SetColor(start + l, Scale(pal[(z + l) % pal.size()], k));
+                    }
+                }
+            }
+            c->UpdateLEDs();
+        }
+
+        int     row  = d.row;
+        QString name = QString::fromStdString(c->GetModeName(mode));
+        QMetaObject::invokeMethod(model, [this, row, name]() { model->SetFallbackMode(row, name); }, Qt::QueuedConnection);
+    }
+}
+
+/*---------------------------------------------------------*\
+| Frame loop                                                |
+\*---------------------------------------------------------*/
+void EffectEngine::Run()
+{
+    using clock = std::chrono::steady_clock;
+    const auto start = clock::now();
+    auto       last_stats = start;
+    frame_count  = 0;
+    stream_count = 0;
+
+    while(running)
+    {
+        const auto frame_start = clock::now();
+
+        if(hw_dirty.exchange(false))
+        {
+            ApplyHardwareModes();
+        }
+
+        QString             fx;
+        QString             dir;
+        std::vector<QColor> pal;
+        {
+            std::lock_guard<std::mutex> lock(params_mutex);
+            fx  = effect_name;
+            dir = direction_name;
+            pal = palette;
+        }
+
+        if(lights_on && run_on_pc && fx != "static")
+        {
+            const float t      = std::chrono::duration<float>(frame_start - start).count();
+            const float sp     = 0.05f + (float)speed_value / 100.0f * 1.5f;
+            const float bright = (float)brightness_value * (float)master_value / 10000.0f;
+
+            std::lock_guard<std::mutex> lock(devices_mutex);
+            for(Device& d : devices)
+            {
+                if(d.direct_mode < 0 || !d.engaged)
+                {
+                    continue;
+                }
+                RGBController* c = d.controller;
+                if(c->GetActiveMode() != d.direct_mode)
+                {
+                    /*-------------------------------------*\
+                    | Something else (a profile, another    |
+                    | app) changed the mode: never stream   |
+                    | frames into a non-Direct mode, that   |
+                    | makes hardware flash                  |
+                    \*-------------------------------------*/
+                    if(!d.warned_mode)
+                    {
+                        int m = c->GetActiveMode();
+                        Diagnostics::Log(QString("Engine: %1 left Direct mode (now '%2'); PC effect paused for it")
+                                             .arg(QString::fromStdString(c->GetName()),
+                                                  (m >= 0 && m < (int)c->GetModeCount()) ? QString::fromStdString(c->GetModeName(m)) : QString::number(m)));
+                        d.warned_mode = true;
+                    }
+                    continue;
+                }
+                const unsigned int n = (unsigned int)d.x.size();
+                if(n != c->GetLEDCount())
+                {
+                    continue;
+                }
+
+                for(unsigned int l = 0; l < n; l++)
+                {
+                    const float x = d.x[l];
+                    const float y = d.y[l];
+                    QColor col;
+                    float  k = 1.0f;
+
+                    if(fx == "breathing")
+                    {
+                        k   = 0.5f - 0.5f * std::cos(2.0f * PI * t * sp * 0.6f);
+                        col = Sample(pal, t * 0.05f);
+                    }
+                    else if(fx == "wave")
+                    {
+                        float u = x;
+                        if(dir == "left")       u = 1.0f - x;
+                        else if(dir == "up")    u = 1.0f - y;
+                        else if(dir == "down")  u = y;
+                        else if(dir == "diag")  u = (x + y) * 0.5f;
+                        else if(dir == "out")   u = std::hypot(x - 0.5f, y - 0.5f) * 1.4f;
+                        col = Sample(pal, u - t * sp * 0.5f);
+                    }
+                    else if(fx == "spectrum")
+                    {
+                        col = QColor::fromHsvF(Fract(t * sp * 0.25f), 1.0f, 1.0f);
+                    }
+                    else if(fx == "chase")
+                    {
+                        const float head = Fract(t * sp * 0.5f) * (float)n;
+                        float dist = head - (float)l;
+                        if(dist < 0.0f)
+                        {
+                            dist += (float)n;
+                        }
+                        const float tail = std::max(3.0f, (float)n * 0.3f);
+                        k   = dist < tail ? std::pow(1.0f - dist / tail, 1.6f) : 0.05f;
+                        col = Sample(pal, (float)l / (float)n);
+                    }
+                    else if(fx == "stars")
+                    {
+                        const float v = Fract(d.seed[l] * 7.0f + t * sp * 0.4f + d.seed[l]);
+                        const float twinkle = v < 0.15f ? std::sin(PI * v / 0.15f) : 0.0f;
+                        const QColor base = pal[0];
+                        const QColor star = pal.size() > 1 ? pal[1] : QColor(255, 248, 224);
+                        col = QColor::fromRgbF(base.redF()   * 0.08f + (star.redF()   - base.redF()   * 0.08f) * twinkle,
+                                               base.greenF() * 0.08f + (star.greenF() - base.greenF() * 0.08f) * twinkle,
+                                               base.blueF()  * 0.08f + (star.blueF()  - base.blueF()  * 0.08f) * twinkle);
+                    }
+                    else
+                    {
+                        col = pal[0];
+                    }
+
+                    c->SetColor(l, Scale(col, k * bright));
+                }
+                c->UpdateLEDs();
+                stream_count++;
+            }
+        }
+
+        frame_count++;
+        if(std::chrono::duration<float>(clock::now() - last_stats).count() >= 5.0f)
+        {
+            LogStats();
+            last_stats = clock::now();
+        }
+
+        const int  fps    = std::max(5, fps_value.load());
+        const auto period = std::chrono::microseconds(1000000 / fps);
+        const auto next   = frame_start + period;
+        while(running && clock::now() < next)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+}
+
+/*---------------------------------------------------------*\n| Every 5 s: what the engine did and what mode each device  |
+| reports, so a hardware problem shows up in the log        |
+\*---------------------------------------------------------*/
+void EffectEngine::LogStats()
+{
+    QStringList parts;
+    {
+        std::lock_guard<std::mutex> lock(devices_mutex);
+        for(const Device& d : devices)
+        {
+            int m = d.controller->GetActiveMode();
+            QString mode = (m >= 0 && m < (int)d.controller->GetModeCount()) ? QString::fromStdString(d.controller->GetModeName(m)) : QString::number(m);
+            parts.append(QString("%1=%2").arg(QString::fromStdString(d.controller->GetName()), mode));
+        }
+    }
+    Diagnostics::Log(QString("Engine stats (5 s): %1 frames, %2 device updates, %3 mode switches so far, effect=%4, runs on %5. Modes: %6")
+                         .arg(frame_count.exchange(0))
+                         .arg(stream_count.exchange(0))
+                         .arg(mode_apply_count.load())
+                         .arg(effect())
+                         .arg(run_on_pc ? "PC" : "devices")
+                         .arg(parts.join(", ")));
+}
+
+/*---------------------------------------------------------*\
+| Self-test: the rainbow rule decides whether a device's    |
+| own colour-cycling modes may be used for a palette        |
+\*---------------------------------------------------------*/
+QStringList EffectEngine::SelfCheckPalettes()
+{
+    struct Case { const char* name; std::vector<QColor> pal; bool rainbow; };
+    const Case cases[] =
+    {
+        { "Rainbow",   { QColor("#FF0000"), QColor("#FFFF00"), QColor("#00FF00"), QColor("#00FFFF"), QColor("#0000FF"), QColor("#FF00FF") }, true  },
+        { "Christmas", { QColor("#FF0000"), QColor("#00C850"), QColor("#FFFFFF") },                                                       false },
+        { "Easter",    { QColor("#FFB3D9"), QColor("#B3E5FF"), QColor("#FFF2A8"), QColor("#C8B3FF"), QColor("#B8F5C8") },                 false },
+        { "Autumn",    { QColor("#FF8A1F"), QColor("#C2410C"), QColor("#FFD84D") },                                                       false },
+    };
+    QStringList errors;
+    for(const Case& c : cases)
+    {
+        if(IsRainbow(c.pal) != c.rainbow)
+        {
+            errors.append(QString("palette %1: rainbow=%2, expected %3").arg(c.name).arg(IsRainbow(c.pal)).arg(c.rainbow));
+        }
+    }
+    return errors;
+}
+
+/*---------------------------------------------------------*\
+| Case view positions                                       |
+\*---------------------------------------------------------*/
+void EffectEngine::setLayout(const QVariantMap& layout)
+{
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    layout_map = layout;
+    for(Device& d : devices)
+    {
+        BuildPositions(d);
+    }
+}
+
+void EffectEngine::BuildPositions(Device& d)
+{
+    RGBController* c   = d.controller;
+    const QString  key = DeviceModel::Key(c);
+    for(unsigned int z = 0; z < c->GetZoneCount(); z++)
+    {
+        QVariant entry = layout_map.value(key + "/" + QString::number(z));
+        if(!entry.isValid())
+        {
+            continue;
+        }
+        QVariantMap  e     = entry.toMap();
+        QString      shape = e.value("shape").toString();
+        bool         ring  = shape == "ring";
+        bool         fans  = shape == "fans";
+        int          n     = std::max(1, e.value("n", 1).toInt());
+        float        r     = e.value("r", 0.085).toFloat();
+        float        x1    = e.value("x1").toFloat();
+        float        y1    = e.value("y1").toFloat();
+        float        x2    = e.value("x2").toFloat();
+        float        y2    = e.value("y2").toFloat();
+        unsigned int start = c->GetZoneStartIndex(z);
+        unsigned int count = c->GetZoneLEDsCount(z);
+        for(unsigned int i = 0; i < count && start + i < d.x.size(); i++)
+        {
+            if(fans)
+            {
+                /*-----------------------------------------*\
+                | A chain of n fans: the zone's LEDs split  |
+                | evenly, each share around its own fan     |
+                \*-----------------------------------------*/
+                float f  = (float)i * (float)n / (float)std::max(1u, count);
+                int   k  = std::min(n - 1, (int)f);
+                float t  = n > 1 ? (float)k / (float)(n - 1) : 0.0f;
+                float cx = x1 + (x2 - x1) * t;
+                float cy = y1 + (y2 - y1) * t;
+                float a  = 2.0f * PI * (f - (float)k) - PI / 2.0f;
+                d.x[start + i] = cx + r * std::cos(a);
+                d.y[start + i] = cy + r * CASE_ASPECT * std::sin(a);
+            }
+            else if(ring)
+            {
+                float a = 2.0f * PI * (float)i / (float)std::max(1u, count) - PI / 2.0f;
+                d.x[start + i] = x1 + x2 * std::cos(a);
+                d.y[start + i] = y1 + x2 * CASE_ASPECT * std::sin(a);
+            }
+            else
+            {
+                float t = count > 1 ? (float)i / (float)(count - 1) : 0.5f;
+                d.x[start + i] = x1 + (x2 - x1) * t;
+                d.y[start + i] = y1 + (y2 - y1) * t;
+            }
+        }
+    }
+}
+
+int EffectEngine::LayoutZoneCount()
+{
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    return layout_map.size();
+}
+
+int EffectEngine::LayoutShapeCount(const QString& shape)
+{
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    int n = 0;
+    for(const QVariant& v : layout_map)
+    {
+        if(v.toMap().value("shape").toString() == shape)
+        {
+            n++;
+        }
+    }
+    return n;
+}
+
+/*---------------------------------------------------------*\
+| Identify mode                                             |
+\*---------------------------------------------------------*/
+void EffectEngine::setIdentify(bool on, const QVariantMap& colors)
+{
+    {
+        std::lock_guard<std::mutex> lock(params_mutex);
+        identify_map = colors;
+    }
+    bool was = identify_on.exchange(on);
+    if(was != on)
+    {
+        Diagnostics::Log(QString("Identify mode %1 (%2 zones)").arg(on ? "on" : "off").arg(colors.size()));
+    }
+    if(on && held)
+    {
+        held = false;                                   // the Devices tab needs the lights
+        Resume();
+    }
+    hw_dirty = true;
+}
+
+void EffectEngine::ApplyIdentify(const QVariantMap& colors)
+{
+    for(Device& d : devices)
+    {
+        RGBController* c   = d.controller;
+        const QString  key = DeviceModel::Key(c);
+        auto zone_color = [&](unsigned int z)
+        {
+            QColor q(colors.value(key + "/" + QString::number(z)).toString());
+            return q.isValid() ? q : QColor(255, 255, 255);
+        };
+
+        /*-------------------------------------------------*\
+        | Static with per-LED colours is calm on every      |
+        | device; Direct is sent once (no stream) for       |
+        | devices without it; one-colour Static last        |
+        \*-------------------------------------------------*/
+        int  mode    = FindMode(c, { "Static" });
+        bool per_led = mode >= 0 && (c->GetModeFlags(mode) & MODE_FLAG_HAS_PER_LED_COLOR);
+        if(!per_led && d.direct_mode >= 0)
+        {
+            mode    = d.direct_mode;
+            per_led = true;
+        }
+        if(mode < 0)
+        {
+            continue;
+        }
+
+        unsigned int flags = c->GetModeFlags(mode);
+        if(per_led && (flags & MODE_FLAG_HAS_PER_LED_COLOR))
+        {
+            c->SetModeColorMode(mode, MODE_COLORS_PER_LED);
+        }
+        else if((flags & MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) && c->GetModeColorsMax(mode) > 0)
+        {
+            unsigned int count = std::max(1u, c->GetModeColorsMin(mode));
+            c->SetModeColorMode(mode, MODE_COLORS_MODE_SPECIFIC);
+            c->SetModeColorsCount(mode, count);
+            for(unsigned int i = 0; i < count; i++)
+            {
+                c->SetModeColor(mode, i, Scale(zone_color(0), 1.0f));
+            }
+        }
+        if(flags & MODE_FLAG_HAS_BRIGHTNESS)
+        {
+            c->SetModeBrightness(mode, c->GetModeBrightnessMax(mode));
+        }
+
+        c->SetActiveMode(mode);
+        c->UpdateMode();
+        d.engaged     = false;                          // re-engage Direct properly afterwards
+        mode_apply_count++;
+
+        if(per_led)
+        {
+            for(unsigned int z = 0; z < c->GetZoneCount(); z++)
+            {
+                unsigned int start = c->GetZoneStartIndex(z);
+                unsigned int count = c->GetZoneLEDsCount(z);
+                RGBColor     color = Scale(zone_color(z), 1.0f);
+                for(unsigned int l = 0; l < count; l++)
+                {
+                    c->SetColor(start + l, color);
+                }
+            }
+            c->UpdateLEDs();
+        }
+        Diagnostics::Log(QString("Identify: %1 -> '%2', %3 zone colour(s)")
+                             .arg(QString::fromStdString(c->GetName()), QString::fromStdString(c->GetModeName(mode)))
+                             .arg(per_led ? c->GetZoneCount() : 1));
+
+        int     row  = d.row;
+        QString name = QString::fromStdString(c->GetModeName(mode));
+        QMetaObject::invokeMethod(model, [this, row, name]() { model->SetFallbackMode(row, name); }, Qt::QueuedConnection);
+    }
+}

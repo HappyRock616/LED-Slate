@@ -1,0 +1,34 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource prefix="/qt/qml/LedSlate">
+        <file alias="qmldir">qml/qmldir</file>
+        <file alias="Card.qml">qml/Card.qml</file>
+        <file alias="Chip.qml">qml/Chip.qml</file>
+        <file alias="ColorWheel.qml">qml/ColorWheel.qml</file>
+        <file alias="DevicesScreen.qml">qml/DevicesScreen.qml</file>
+        <file alias="EffectPreview.qml">qml/EffectPreview.qml</file>
+        <file alias="GhostButton.qml">qml/GhostButton.qml</file>
+        <file alias="LabeledSlider.qml">qml/LabeledSlider.qml</file>
+        <file alias="LedStage.qml">qml/LedStage.qml</file>
+        <file alias="CaseView.qml">qml/CaseView.qml</file>
+        <file alias="CaseCanvas.qml">qml/CaseCanvas.qml</file>
+        <file alias="CaseSetup.qml">qml/CaseSetup.qml</file>
+        <file alias="LightingScreen.qml">qml/LightingScreen.qml</file>
+        <file alias="Main.qml">qml/Main.qml</file>
+        <file alias="LightingThemes.qml">qml/LightingThemes.qml</file>
+        <file alias="ThemesScreen.qml">qml/ThemesScreen.qml</file>
+        <file alias="NavButton.qml">qml/NavButton.qml</file>
+        <file alias="PrimaryButton.qml">qml/PrimaryButton.qml</file>
+        <file alias="ProfilesScreen.qml">qml/ProfilesScreen.qml</file>
+        <file alias="SectionLabel.qml">qml/SectionLabel.qml</file>
+        <file alias="Seg.qml">qml/Seg.qml</file>
+        <file alias="SettingsScreen.qml">qml/SettingsScreen.qml</file>
+        <file alias="Tag.qml">qml/Tag.qml</file>
+        <file alias="Theme.qml">qml/Theme.qml</file>
+        <file alias="Toggle.qml">qml/Toggle.qml</file>
+    </qresource>
+    <qresource prefix="/ledslate">
+        <file>branding/ledslate-icon-64.png</file>
+        <file>branding/ledslate-icon-256.png</file>
+    </qresource>
+</RCC>

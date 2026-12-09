@@ -1,0 +1,24 @@
+module LedSlate
+singleton Theme 1.0 Theme.qml
+Card 1.0 Card.qml
+Chip 1.0 Chip.qml
+Toggle 1.0 Toggle.qml
+PrimaryButton 1.0 PrimaryButton.qml
+GhostButton 1.0 GhostButton.qml
+Tag 1.0 Tag.qml
+Seg 1.0 Seg.qml
+LabeledSlider 1.0 LabeledSlider.qml
+EffectPreview 1.0 EffectPreview.qml
+ColorWheel 1.0 ColorWheel.qml
+SectionLabel 1.0 SectionLabel.qml
+NavButton 1.0 NavButton.qml
+LedStage 1.0 LedStage.qml
+CaseCanvas 1.0 CaseCanvas.qml
+singleton CaseSetup 1.0 CaseSetup.qml
+CaseView 1.0 CaseView.qml
+LightingScreen 1.0 LightingScreen.qml
+DevicesScreen 1.0 DevicesScreen.qml
+ProfilesScreen 1.0 ProfilesScreen.qml
+SettingsScreen 1.0 SettingsScreen.qml
+singleton LightingThemes 1.0 LightingThemes.qml
+ThemesScreen 1.0 ThemesScreen.qml

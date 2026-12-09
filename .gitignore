@@ -122,3 +122,13 @@ compile_commands.json
 
 # Generated i18n files
 *.qm
+
+# LED Slate local build output
+/build/
+/logs/
+/backups/
+/dist/
+
+# LED Slate sources that the OpenRGB patterns above would hide
+!ledslate/**/*.bat
+!ledslate/**/*.qrc

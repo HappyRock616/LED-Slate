@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5A6572"/><stop offset="1" stop-color="#2C333C"/></linearGradient>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+</defs>
+<rect x="0" y="0" width="1024" height="1024" rx="230" fill="url(#tile)"/>
+<rect x="3" y="3" width="1018" height="1018" rx="227" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="6"/>
+<circle cx="512.0" cy="512.0" r="343" fill="none" stroke="#000000" stroke-opacity="0.28" stroke-width="116"/>
+<circle cx="512.0" cy="169.0" r="75.9" fill="rgb(255,20,20)" opacity="0.42" filter="url(#glow)"/>
+<circle cx="600.8" cy="180.6" r="75.9" fill="rgb(255,79,20)" opacity="0.50" filter="url(#glow)"/>
+<circle cx="683.5" cy="214.9" r="75.9" fill="rgb(255,137,20)" opacity="0.59" filter="url(#glow)"/>
+<circle cx="180.6" cy="423.2" r="75.9" fill="rgb(196,20,255)" opacity="0.10" filter="url(#glow)"/>
+<circle cx="214.9" cy="340.5" r="75.9" fill="rgb(255,20,255)" opacity="0.16" filter="url(#glow)"/>
+<circle cx="269.4" cy="269.4" r="75.9" fill="rgb(255,20,196)" opacity="0.22" filter="url(#glow)"/>
+<circle cx="340.5" cy="214.9" r="75.9" fill="rgb(255,20,137)" opacity="0.28" filter="url(#glow)"/>
+<circle cx="423.2" cy="180.6" r="75.9" fill="rgb(255,20,79)" opacity="0.35" filter="url(#glow)"/>
+<circle cx="512.0" cy="169.0" r="39.9" fill="rgb(223,17,17)"/>
+<circle cx="512.0" cy="169.0" r="12.8" fill="#FFFFFF" opacity="0.35"/>
+<circle cx="600.8" cy="180.6" r="39.9" fill="rgb(238,73,18)"/>
+<circle cx="600.8" cy="180.6" r="12.8" fill="#FFFFFF" opacity="0.49"/>
+<circle cx="683.5" cy="214.9" r="39.9" fill="rgb(255,137,20)"/>
+<circle cx="683.5" cy="214.9" r="12.8" fill="#FFFFFF" opacity="0.64"/>
+<circle cx="754.6" cy="269.4" r="39.9" fill="rgb(119,91,9)"/>
+<circle cx="809.1" cy="340.5" r="39.9" fill="rgb(119,119,9)"/>
+<circle cx="843.4" cy="423.2" r="39.9" fill="rgb(91,119,9)"/>
+<circle cx="855.0" cy="512.0" r="39.9" fill="rgb(64,119,9)"/>
+<circle cx="843.4" cy="600.8" r="39.9" fill="rgb(36,119,9)"/>
+<circle cx="809.1" cy="683.5" r="39.9" fill="rgb(9,119,9)"/>
+<circle cx="754.6" cy="754.6" r="39.9" fill="rgb(9,119,36)"/>
+<circle cx="683.5" cy="809.1" r="39.9" fill="rgb(9,119,64)"/>
+<circle cx="600.8" cy="843.4" r="39.9" fill="rgb(9,119,91)"/>
+<circle cx="512.0" cy="855.0" r="39.9" fill="rgb(9,119,119)"/>
+<circle cx="423.2" cy="843.4" r="39.9" fill="rgb(9,91,119)"/>
+<circle cx="340.5" cy="809.1" r="39.9" fill="rgb(9,65,121)"/>
+<circle cx="269.4" cy="754.6" r="39.9" fill="rgb(9,39,126)"/>
+<circle cx="214.9" cy="683.5" r="39.9" fill="rgb(10,10,132)"/>
+<circle cx="180.6" cy="600.8" r="39.9" fill="rgb(43,10,139)"/>
+<circle cx="169.0" cy="512.0" r="39.9" fill="rgb(79,11,148)"/>
+<circle cx="180.6" cy="423.2" r="39.9" fill="rgb(121,12,158)"/>
+<circle cx="214.9" cy="340.5" r="39.9" fill="rgb(169,13,169)"/>
+<circle cx="269.4" cy="269.4" r="39.9" fill="rgb(181,14,139)"/>
+<circle cx="340.5" cy="214.9" r="39.9" fill="rgb(194,15,104)"/>
+<circle cx="340.5" cy="214.9" r="12.8" fill="#FFFFFF" opacity="0.10"/>
+<circle cx="423.2" cy="180.6" r="39.9" fill="rgb(208,16,64)"/>
+<circle cx="423.2" cy="180.6" r="12.8" fill="#FFFFFF" opacity="0.22"/>
+</svg>

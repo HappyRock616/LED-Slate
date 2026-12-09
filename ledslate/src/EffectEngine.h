@@ -1,0 +1,154 @@
+/*---------------------------------------------------------*\
+| EffectEngine.h                                            |
+|                                                           |
+|   LED Slate: software lighting effects.                   |
+|                                                           |
+|   Devices with OpenRGB's "Direct" mode follow the effect  |
+|   frame by frame ("Runs on: This PC"). Devices without    |
+|   it get the closest built-in hardware mode instead.      |
+|                                                           |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
+\*---------------------------------------------------------*/
+
+#pragma once
+
+#include <QColor>
+#include <QObject>
+#include <QVariantList>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+class RGBController;
+class DeviceModel;
+
+class EffectEngine : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString      effect      READ effect     WRITE setEffect     NOTIFY changed)
+    Q_PROPERTY(QVariantList colors      READ colors     WRITE setColors     NOTIFY changed)
+    Q_PROPERTY(int          speed       READ speed      WRITE setSpeed      NOTIFY changed)
+    Q_PROPERTY(int          brightness  READ brightness WRITE setBrightness NOTIFY changed)
+    Q_PROPERTY(int          master      READ master     WRITE setMaster     NOTIFY changed)
+    Q_PROPERTY(QString      direction   READ direction  WRITE setDirection  NOTIFY changed)
+    Q_PROPERTY(bool         lightsOn    READ lightsOn   WRITE setLightsOn   NOTIFY changed)
+    Q_PROPERTY(bool         runOnPc     READ runOnPc    WRITE setRunOnPc    NOTIFY changed)
+    Q_PROPERTY(int          fps         READ fps        WRITE setFps        NOTIFY changed)
+    Q_PROPERTY(QStringList  effects     READ effects    CONSTANT)
+
+public:
+    explicit EffectEngine(DeviceModel* model, QObject* parent = nullptr);
+    ~EffectEngine();
+
+    QString         effect() const;
+    QVariantList    colors() const;
+    int             speed() const       { return speed_value; }
+    int             brightness() const  { return brightness_value; }
+    int             master() const      { return master_value; }
+    QString         direction() const;
+    bool            lightsOn() const    { return lights_on; }
+    bool            runOnPc() const     { return run_on_pc; }
+    int             fps() const         { return fps_value; }
+    QStringList     effects() const;
+
+    void            setEffect(const QString& e);
+    void            setColors(const QVariantList& c);
+    void            setSpeed(int s);
+    void            setBrightness(int b);
+    void            setMaster(int m);
+    void            setDirection(const QString& d);
+    void            setLightsOn(bool on);
+    void            setRunOnPc(bool pc);
+    void            setFps(int f);
+
+    /*-----------------------------------------------------*\
+    | Stop driving devices (before a rescan) and start      |
+    | again with the model's current device list            |
+    \*-----------------------------------------------------*/
+    void            Pause();
+    void            Resume();
+    void            Hold();     // stop until the next change (a profile owns the lights)
+
+    /*-----------------------------------------------------*\
+    | Case layout: "<deviceKey>/<zone>" -> shape map        |
+    | { shape: "line"|"ring"|"fans", x1, y1, x2, y2, r, n } |
+    | in 0..1 case coordinates. ring: centre x1,y1, radius  |
+    | x2 (fraction of the case width). fans: n fan rings of |
+    | radius r, centres from x1,y1 to x2,y2. Zones without  |
+    | an entry keep the simple one-row-per-device layout.   |
+    \*-----------------------------------------------------*/
+    Q_INVOKABLE void setLayout(const QVariantMap& layout);
+    int              LayoutZoneCount();
+    int              LayoutShapeCount(const QString& shape);
+    static constexpr float CASE_ASPECT = 1.25f;          // case width / height, shared with CaseSetup.qml
+
+    /*-----------------------------------------------------*\
+    | Identify mode (Devices tab): every zone shows its own |
+    | constant colour, "<deviceKey>/<zone>" -> "#rrggbb",   |
+    | using the device's Static mode where it has one, so   |
+    | nothing streams or flashes                            |
+    \*-----------------------------------------------------*/
+    Q_INVOKABLE void setIdentify(bool on, const QVariantMap& colors);
+    bool             Identifying() const { return identify_on; }
+
+signals:
+    void            changed();
+
+private:
+    struct Device
+    {
+        RGBController*      controller;
+        int                 row;
+        int                 direct_mode;
+        std::vector<float>  x;
+        std::vector<float>  y;
+        std::vector<float>  seed;
+        bool                engaged      = false;   // Direct mode sent since Resume
+        bool                warned_mode  = false;   // logged "left Direct mode" once
+    };
+
+public:
+    /*-----------------------------------------------------*\
+    | Diagnostics, read by the self-test and the log        |
+    \*-----------------------------------------------------*/
+    int             ModeApplyCount() const { return mode_apply_count; }
+    static QStringList SelfCheckPalettes();   // empty = OK
+
+private:
+    std::atomic<int>    mode_apply_count { 0 };
+    std::atomic<int>    frame_count      { 0 };
+    std::atomic<int>    stream_count     { 0 };
+    void            LogStats();
+    void            BuildPositions(Device& d);          // devices_mutex held
+    QVariantMap     layout_map;                          // guarded by devices_mutex
+
+    void            Run();
+    void            ApplyHardwareModes();
+    void            ApplyIdentify(const QVariantMap& colors);   // devices_mutex held
+    std::atomic<bool>   identify_on     { false };
+    QVariantMap         identify_map;                   // guarded by params_mutex
+    void            ParamsChanged();
+    QColor          Sample(const std::vector<QColor>& palette, float t) const;
+
+    DeviceModel*        model;
+
+    mutable std::mutex  params_mutex;
+    QString             effect_name     = "wave";
+    std::vector<QColor> palette         = { QColor("#FF8A1F"), QColor("#C2410C"), QColor("#FFD84D") };
+    QString             direction_name  = "right";
+    std::atomic<int>    speed_value     { 45 };
+    std::atomic<int>    brightness_value{ 90 };
+    std::atomic<int>    master_value    { 80 };
+    std::atomic<bool>   lights_on       { true };
+    std::atomic<bool>   run_on_pc       { false };
+    std::atomic<int>    fps_value       { 30 };
+
+    std::mutex          devices_mutex;
+    std::vector<Device> devices;
+
+    std::atomic<bool>   running         { false };
+    std::atomic<bool>   hw_dirty        { true };
+    bool                held            = false;
+    std::thread         worker;
+};

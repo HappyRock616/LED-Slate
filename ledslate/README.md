@@ -1,0 +1,42 @@
+# LED Slate
+
+LED Slate is an RGB lighting app for Windows. It is a fork of [OpenRGB](https://codeberg.org/OpenRGB/OpenRGB) 1.1:
+the OpenRGB device back end, with a new Qt Quick user interface on top (branch `ledslate`).
+
+## What's different from OpenRGB
+
+- **Lighting:** effects (static, breathing, wave, spectrum, chaser, starry night), colours and palettes. Effects run
+  either on the PC (per-LED) or in the devices' own built-in modes.
+- **Themes:** seasons and US holidays, with an option to follow the calendar.
+- **Profiles:** colour previews for each device, plus edit, rename, replace and delete. Deleted profiles go to the
+  Recycle Bin.
+- **Devices, case setup:**
+  1. Pick a case outline.
+  2. Drag fans, fan rows, strips, the GPU light, RAM, pump and logo onto it.
+  3. Drag each colour-coded header onto the part it lights. While this page is open, every header on the real PC
+     glows in its own constant colour.
+
+  The layout is saved, drawn live on the Lighting tab, and used as LED positions by the PC effects.
+- **Runs once:** a second launch only shows the running window. Closing the window keeps LED Slate in the tray.
+- **SDK server:** `--server` keeps OpenRGB's SDK server (port 6742) for apps that talk to OpenRGB.
+
+The UI is a single include (`ledslate/ledslate.pri`) plus small `#ifdef LEDSLATE_UI` hooks in `startup/`, so upstream
+OpenRGB merges stay small.
+
+## Build and test (Windows)
+
+Needs MSVC 2022 Build Tools, Qt 6.8.3 (msvc2022_64) and jom. Set their paths in `ledslate/scripts/env.bat`.
+
+| Script | What it does |
+| --- | --- |
+| `ledslate\scripts\build-ledslate.bat` | qmake + jom + windeployqt, then a dependency check (fails on any missing DLL) |
+| `ledslate\scripts\selftest.ps1` | Runs the app invisibly with OpenRGB's fake debug devices: calendar, identify colours, drag and drop, case layout, effect engine. Saves screenshots. Exit code 0 means it passed |
+| `ledslate\scripts\run-ledslate.ps1` | Runs the build on real hardware and prints the log |
+| `ledslate\scripts\install-ledslate.ps1` | Copies the build to `dist\LEDSlate`, adds Startup and desktop shortcuts, and starts it |
+| `ledslate\scripts\handover-from-openrgb.ps1` | Stops OpenRGB starting at login (`-Undo` reverses it) |
+
+Logs go to `logs\` next to the exe.
+
+## Licence
+
+GPL-2.0-or-later, the same as OpenRGB. See `LICENSE`.

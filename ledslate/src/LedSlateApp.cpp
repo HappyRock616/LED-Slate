@@ -1,0 +1,526 @@
+/*---------------------------------------------------------*\
+| LedSlateApp.cpp                                           |
+|                                                           |
+|   LED Slate application shell.                            |
+|                                                           |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
+\*---------------------------------------------------------*/
+
+#include "LedSlateApp.h"
+#include "Backend.h"
+#include "Diagnostics.h"
+#include "SingleInstance.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QIcon>
+#include <QMenu>
+#include <QQmlContext>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QDateTime>
+#include <QDir>
+#include <QImage>
+#include <QTimer>
+#include <functional>
+#include <QMouseEvent>
+#include <QQuickItem>
+#include "DetectionManager.h"
+#include "ResourceManager.h"
+#include "LogManager.h"
+#include "RGBController_Debug.h"
+
+/*---------------------------------------------------------*\
+| Qt GUI's mouse injection, the one Qt Test uses            |
+\*---------------------------------------------------------*/
+Q_GUI_EXPORT void qt_handleMouseEvent(QWindow* window, const QPointF& local, const QPointF& global,
+                                      Qt::MouseButtons state, Qt::MouseButton button,
+                                      QEvent::Type type, Qt::KeyboardModifiers mods, int timestamp);
+
+LedSlateApp::LedSlateApp()
+{
+}
+
+LedSlateApp::~LedSlateApp()
+{
+    tray.reset();
+    engine.reset();
+    backend.reset();
+}
+
+void LedSlateApp::Start(bool minimized)
+{
+    Diagnostics::Install();
+    selftest = qEnvironmentVariableIsSet("LEDSLATE_SELFTEST");
+    if(selftest)
+    {
+        Diagnostics::Log("SELF-TEST mode: fake debug devices only, no tray, screenshots to logs/selftest");
+    }
+
+    QApplication::setApplicationName("LED Slate");
+    QApplication::setApplicationDisplayName("LED Slate");
+    QApplication::setWindowIcon(QIcon(":/ledslate/branding/ledslate-icon-256.png"));
+    QQuickStyle::setStyle("Basic");
+
+    backend = std::make_unique<Backend>();
+    qmlRegisterSingletonInstance("LedSlate", 1, 0, "Backend", backend.get());
+    qmlRegisterUncreatableType<DeviceModel>("LedSlate", 1, 0, "DeviceModel", "from Backend");
+    qmlRegisterUncreatableType<EffectEngine>("LedSlate", 1, 0, "EffectEngine", "from Backend");
+
+    backend->Start();
+    Diagnostics::Log("Backend started");
+
+    if(selftest)
+    {
+        AddSelfTestDevices();
+    }
+
+    engine = std::make_unique<QQmlApplicationEngine>();
+    engine->load(QUrl(QStringLiteral("qrc:/qt/qml/LedSlate/Main.qml")));
+    if(engine->rootObjects().isEmpty())
+    {
+        Diagnostics::Log("ERROR: the QML user interface did not load (see warnings above)");
+        LOG_ERROR("[LED Slate] could not load the QML user interface");
+        QTimer::singleShot(0, qApp, []() { QApplication::exit(1); });
+        return;
+    }
+    window = qobject_cast<QQuickWindow*>(engine->rootObjects().first());
+    Diagnostics::Log("QML user interface loaded");
+
+    if(selftest)
+    {
+        RunSelfTest();
+        return;
+    }
+
+    /*-----------------------------------------------------*\
+    | Closing the window keeps effects running in the tray  |
+    \*-----------------------------------------------------*/
+    QApplication::setQuitOnLastWindowClosed(false);
+    BuildTray();
+    SingleInstance::ListenForShow(this, [this]()
+    {
+        Diagnostics::Log("Another launch asked for the window");
+        ShowWindow();
+    });
+
+    if(!minimized)
+    {
+        ShowWindow();
+    }
+}
+
+/*---------------------------------------------------------*\n| Self-test: OpenRGB's debug controllers stand in for real  |
+| hardware, so nothing on the PC changes                    |
+\*---------------------------------------------------------*/
+void LedSlateApp::AddSelfTestDevices()
+{
+    const char* types[] = { "motherboard", "gpu", "argb", "dram", "keyboard" };
+    for(const char* type : types)
+    {
+        json settings;
+        settings["type"] = type;
+        DetectionManager::get()->RegisterRGBController(new RGBController_Debug(false, settings));
+    }
+
+    /*-----------------------------------------------------*\
+    | A stand-in for an ASRock Polychrome board, with the   |
+    | same zone names, so the case setup gets tested        |
+    \*-----------------------------------------------------*/
+    json board;
+    board["DeviceName"] = "Debug ASRock-style Board";
+    board["DeviceType"] = "motherboard";
+    board["DeviceLocation"] = "selftest";
+    auto add_zone = [&](const char* name, const char* type, int leds)
+    {
+        json z;
+        z["name"] = name; z["type"] = type;
+        z["leds_min"] = leds; z["leds_max"] = leds; z["leds_count"] = leds;
+        board["DeviceZones"].push_back(z);
+    };
+    add_zone("RGB LED 1 Header",     "single", 1);
+    add_zone("Addressable Header 1", "linear", 30);
+    add_zone("Addressable Header 2", "linear", 30);
+    add_zone("PCH",                  "linear", 3);
+    DetectionManager::get()->RegisterRGBController(new RGBController_Debug(true, board));
+    /*-----------------------------------------------------*\
+    | --nodetect leaves ResourceManager unhooked from the   |
+    | detection manager, so publish the list ourselves      |
+    \*-----------------------------------------------------*/
+    ResourceManager::get()->UpdateDeviceList();
+
+    /*-----------------------------------------------------*\
+    | Two sample profiles in the throwaway config, so the   |
+    | Profiles screen has something to show                 |
+    \*-----------------------------------------------------*/
+    if(backend->profiles().isEmpty())
+    {
+        struct Sample { const char* name; QColor a; QColor b; };
+        const Sample samples[] = { { "Ocean", QColor("#0077FF"), QColor("#19D3C5") }, { "Sunset", QColor("#FF4500"), QColor("#FFD84D") } };
+        for(const Sample& smp : samples)
+        {
+            for(RGBController* c : ResourceManager::get()->GetRGBControllers())
+            {
+                unsigned int n = c->GetLEDCount();
+                for(unsigned int l = 0; l < n; l++)
+                {
+                    float t = n > 1 ? (float)l / (float)(n - 1) : 0.0f;
+                    c->SetColor(l, ToRGBColor((int)(smp.a.red() + (smp.b.red() - smp.a.red()) * t),
+                                              (int)(smp.a.green() + (smp.b.green() - smp.a.green()) * t),
+                                              (int)(smp.a.blue() + (smp.b.blue() - smp.a.blue()) * t)));
+                }
+            }
+            backend->saveProfile(smp.name);
+        }
+    }
+    for(const QString& name : backend->profiles())
+    {
+        if(backend->profileDetails(name).isEmpty())
+        {
+            qWarning("Self-test: profile '%s' has no readable devices", qPrintable(name));
+        }
+    }
+    Diagnostics::Log("Self-test devices registered");
+}
+
+void LedSlateApp::RunSelfTest()
+{
+    struct Step { const char* screen; const char* look; const char* theme; const char* view; };
+    static const Step steps[] =
+    {
+        { "lighting", "dark",  "orange",    "case"   },
+        { "lighting", "dark",  "orange",    "strips" },
+        { "themes",   "dark",  "orange",    "case"   },
+        { "profiles", "dark",  "orange",    "case"   },
+        { "devices",  "dark",  "orange",    "case"   },
+        { "settings", "dark",  "orange",    "case"   },
+        { "settings", "light", "purple",    "case"   },
+        { "lighting", "light", "turquoise", "case"   },
+        { "lighting", "dark",  "forest",    "strips" },
+        { "profiles", "light", "orange",    "case"   },
+        { "themes",   "light", "orange",    "case"   },
+    };
+    const int count = (int)(sizeof(steps) / sizeof(steps[0]));
+
+    QString shots = Diagnostics::LogFolder() + "/selftest/" + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
+    QDir().mkpath(shots);
+
+    window->show();
+    QObject* theme = engine->singletonInstance<QObject*>("LedSlate", "Theme");
+
+    /*-----------------------------------------------------*\
+    | Case setup as a user would drag it together           |
+    \*-----------------------------------------------------*/
+    QObject* setup = engine->singletonInstance<QObject*>("LedSlate", "CaseSetup");
+    QVariant assigned;
+    if(!setup || !QMetaObject::invokeMethod(setup, "selfTestSetup", Q_RETURN_ARG(QVariant, assigned)) || assigned.toInt() != 3)
+    {
+        qWarning("Self-test: case setup gave %d assigned part(s), expected 3", assigned.toInt());
+    }
+    auto identify_ok = std::make_shared<bool>(false);
+    backend->engine()->setRunOnPc(true);                 // live colours in the screenshots
+
+    /*-----------------------------------------------------*\
+    | Calendar: each date must pick the expected theme      |
+    \*-----------------------------------------------------*/
+    QObject* themes = engine->singletonInstance<QObject*>("LedSlate", "LightingThemes");
+    const char* dates[][2] =
+    {
+        { "2026-12-25", "christmas"    }, { "2026-12-09", "christmas"    }, { "2026-12-31", "newyear"      },
+        { "2027-01-01", "newyear"      }, { "2027-01-20", "winter"       }, { "2026-02-14", "valentines"   },
+        { "2026-03-17", "stpatricks"   }, { "2026-04-05", "easter"       }, { "2027-03-28", "easter"       },
+        { "2026-04-20", "spring"       }, { "2026-05-25", "patriotic"    }, { "2026-07-04", "independence" },
+        { "2026-08-10", "summer"       }, { "2026-09-07", "patriotic"    }, { "2026-10-05", "fall"         },
+        { "2026-10-31", "halloween"    }, { "2026-11-11", "patriotic"    }, { "2026-11-26", "thanksgiving" },
+        { "2026-11-27", "thanksgiving" }, { "2026-11-28", "fall"         },
+    };
+    int calendar_ok = 0;
+    for(const auto& d : dates)
+    {
+        QVariant got;
+        bool called = themes && QMetaObject::invokeMethod(themes, "themeForIso", Q_RETURN_ARG(QVariant, got), Q_ARG(QVariant, QString(d[0])));
+        if(!called || got.toString() != d[1])
+        {
+            qWarning("Self-test calendar: %s gave '%s', expected '%s'", d[0], qPrintable(got.toString()), d[1]);
+        }
+        else
+        {
+            calendar_ok++;
+        }
+    }
+    Diagnostics::Log(QString("Self-test calendar: %1 of %2 dates correct").arg(calendar_ok).arg((int)(sizeof(dates) / sizeof(dates[0]))));
+    for(const QString& e : EffectEngine::SelfCheckPalettes())
+    {
+        qWarning("Self-test %s", qPrintable(e));
+    }
+
+    auto index = std::make_shared<int>(0);
+    auto timer = new QTimer(this);
+    timer->setInterval(1200);
+    connect(timer, &QTimer::timeout, this, [=]()
+    {
+        /*-------------------------------------------------*\
+        | Capture the step set up on the previous tick      |
+        \*-------------------------------------------------*/
+        if(*index > 0)
+        {
+            const Step& s = steps[*index - 1];
+            QString name = QString(s.screen) == "lighting" ? QString("lighting-%1").arg(s.view) : QString(s.screen);
+            QString file = QString("%1/%2_%3_%4_%5.png").arg(shots).arg(*index, 2, 10, QChar('0')).arg(name, s.look, s.theme);
+            bool    ok   = window->grabWindow().save(file);
+            Diagnostics::Log(QString("Self-test screenshot %1: %2").arg(ok ? "saved" : "FAILED", QDir::toNativeSeparators(file)));
+
+            /*---------------------------------------------*\
+            | Devices tab open: every zone of every device  |
+            | must be showing its own identify colour       |
+            \*---------------------------------------------*/
+            if(QString(s.screen) == "devices" && !*identify_ok)
+            {
+                int zones_total = 0, zones_right = 0;
+                for(RGBController* c : ResourceManager::get()->GetRGBControllers())
+                {
+                    QString key = backend->devices()->Key(c);
+                    for(unsigned int z = 0; z < c->GetZoneCount(); z++)
+                    {
+                        if(c->GetZoneLEDsCount(z) == 0)
+                        {
+                            continue;
+                        }
+                        zones_total++;
+                        QVariant want;
+                        QMetaObject::invokeMethod(setup, "colorFor", Q_RETURN_ARG(QVariant, want), Q_ARG(QVariant, key + "/" + QString::number(z)));
+                        QColor   w(want.toString());
+                        RGBColor got = c->GetColor(c->GetZoneStartIndex(z));
+                        if(w.isValid() && RGBGetRValue(got) == w.red() && RGBGetGValue(got) == w.green() && RGBGetBValue(got) == w.blue())
+                        {
+                            zones_right++;
+                        }
+                    }
+                }
+                *identify_ok = true;
+                if(zones_right != zones_total)
+                {
+                    qWarning("Self-test identify: %d of %d zones show their colour", zones_right, zones_total);
+                }
+                Diagnostics::Log(QString("Self-test identify: %1 of %2 zones show their colour").arg(zones_right).arg(zones_total));
+
+                /*-----------------------------------------*\
+                | Real mouse drags, as the user does them:  |
+                | the first header onto the pump, then a    |
+                | Fan from the parts palette onto the board |
+                \*-----------------------------------------*/
+                auto drag = [this](QQuickItem* from, QPointF to)
+                {
+                    /*-------------------------------------*\
+                    | Through Qt's own input path, the way  |
+                    | Qt Test does it, so grabs work        |
+                    \*-------------------------------------*/
+                    static int stamp = 100000;
+                    QPointF a = from->mapToScene(QPointF(from->width() / 2, from->height() / 2));
+                    auto send = [this](QEvent::Type type, QPointF pt, Qt::MouseButtons state, Qt::MouseButton button)
+                    {
+                        stamp += 16;
+                        qt_handleMouseEvent(window, pt, window->mapToGlobal(pt), state, button, type, Qt::NoModifier, stamp);
+                    };
+                    send(QEvent::MouseMove, a, Qt::NoButton, Qt::NoButton);
+                    send(QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+                    for(int i = 1; i <= 20; i++)
+                    {
+                        send(QEvent::MouseMove, a + (to - a) * (i / 20.0), Qt::LeftButton, Qt::NoButton);
+                    }
+                    send(QEvent::MouseButtonRelease, to, Qt::NoButton, Qt::LeftButton);
+                };
+                std::function<QQuickItem*(QQuickItem*, const QString&)> find = [&find](QQuickItem* item, const QString& name) -> QQuickItem*
+                {
+                    if(item->objectName() == name)
+                    {
+                        return item;
+                    }
+                    for(QQuickItem* child : item->childItems())
+                    {
+                        if(QQuickItem* hit = find(child, name))
+                        {
+                            return hit;
+                        }
+                    }
+                    return nullptr;
+                };
+                QQuickItem* canvas = find(window->contentItem(), "setupCanvas");
+                QQuickItem* box    = canvas ? canvas->property("caseBox").value<QQuickItem*>() : nullptr;
+                QQuickItem* chip   = find(window->contentItem(), "header_0");
+                QQuickItem* tile   = find(window->contentItem(), "part_fan");
+                if(!box || !chip || !tile)
+                {
+                    qWarning("Self-test drag: items not found (canvas %d, header %d, fan tile %d)", box != nullptr, chip != nullptr, tile != nullptr);
+                }
+                else
+                {
+                    QVariant before;
+                    QMetaObject::invokeMethod(setup, "assignedCount", Q_RETURN_ARG(QVariant, before));
+                    drag(chip, box->mapToScene(QPointF(0.31 * box->width(), (0.225 - 0.045 * 1.25) * box->height())));   // pump's top edge
+                    QVariant after;
+                    QMetaObject::invokeMethod(setup, "assignedCount", Q_RETURN_ARG(QVariant, after));
+                    int parts_before = setup->property("fixtures").toList().size();
+                    drag(tile, box->mapToScene(QPointF(0.5 * box->width(), 0.42 * box->height())));
+                    int parts_after = setup->property("fixtures").toList().size();
+                    bool ok = after.toInt() == before.toInt() + 1 && parts_after == parts_before + 1;
+                    if(!ok)
+                    {
+                        qWarning("Self-test drag: header drop %d -> %d assigned, part drop %d -> %d parts", before.toInt(), after.toInt(), parts_before, parts_after);
+                    }
+                    Diagnostics::Log(QString("Self-test drag and drop: %1 (assigned %2 -> %3, parts %4 -> %5)")
+                                         .arg(ok ? "OK" : "FAILED").arg(before.toInt()).arg(after.toInt()).arg(parts_before).arg(parts_after));
+                }
+            }
+        }
+        if(*index >= count)
+        {
+            timer->stop();
+
+            /*---------------------------------------------*\
+            | Engine check: PC effects for 6 s, then the    |
+            | devices' own modes. Each device should get    |
+            | its mode set once per switch, never per frame |
+            \*---------------------------------------------*/
+            EffectEngine* fx      = backend->engine();
+            const int     devices = backend->devices()->rowCount();
+
+            /*---------------------------------------------*\
+            | Case view must have handed every zone's spot  |
+            | to the engine                                 |
+            \*---------------------------------------------*/
+            int zones = 0;
+            for(RGBController* c : ResourceManager::get()->GetRGBControllers())
+            {
+                zones += (int)c->GetZoneCount();
+            }
+            const int placed = fx->LayoutZoneCount();
+            const int rows   = fx->LayoutShapeCount("fans");
+            if(rows != 2)
+            {
+                qWarning("Self-test: %d fan row(s) in the case layout, expected 2 (side and bottom)", rows);
+            }
+            if(!*identify_ok)
+            {
+                qWarning("Self-test: identify colours were never checked");
+            }
+            if(placed != 4)
+            {
+                qWarning("Self-test: case layout has %d zone(s) placed, expected 4 (of %d)", placed, zones);
+            }
+            Diagnostics::Log(QString("Self-test case layout: %1 of %2 zones placed, %3 fan rows").arg(placed).arg(zones).arg(rows));
+            const int     before  = fx->ModeApplyCount();
+            Diagnostics::Log("Self-test engine phase: PC effect (wave) for 6 s");
+            fx->setEffect("wave");
+            fx->setRunOnPc(true);
+            QTimer::singleShot(6000, this, [=]()
+            {
+                int pc_switches = fx->ModeApplyCount() - before;
+                if(pc_switches > devices)
+                {
+                    qWarning("Self-test: %d mode switches during 6 s of PC effect for %d devices (expected at most %d): something re-applies modes every frame", pc_switches, devices, devices);
+                }
+                Diagnostics::Log("Self-test engine phase: devices' built-in modes for 3 s");
+                const int mid = fx->ModeApplyCount();
+                fx->setRunOnPc(false);
+                QTimer::singleShot(3000, this, [=]()
+                {
+                    int hw_switches = fx->ModeApplyCount() - mid;
+                    if(hw_switches > devices)
+                    {
+                        qWarning("Self-test: %d mode switches for built-in modes on %d devices (expected at most %d)", hw_switches, devices, devices);
+                    }
+                    int warnings = Diagnostics::WarningCount();
+                    Diagnostics::Log(QString("SELF-TEST %1: %2 warning(s), %3 device(s) shown, mode switches PC=%4 built-in=%5")
+                                         .arg(warnings == 0 ? "PASSED" : "FINISHED WITH WARNINGS")
+                                         .arg(warnings)
+                                         .arg(devices)
+                                         .arg(pc_switches)
+                                         .arg(hw_switches));
+                    QApplication::exit(warnings == 0 ? 0 : 2);
+                });
+            });
+            return;
+        }
+        const Step& s = steps[*index];
+        if(theme)
+        {
+            theme->setProperty("look", QString(s.look));
+            theme->setProperty("themeName", QString(s.theme));
+        }
+        window->setProperty("screen", QString(s.screen));
+        if(QObject* stage = window->findChild<QObject*>("ledStage"))
+        {
+            stage->setProperty("view", QString(s.view));
+        }
+        else if(*index == 0)
+        {
+            qWarning("Self-test: LED stage not found");
+        }
+        (*index)++;
+    });
+    timer->start();
+}
+
+void LedSlateApp::ShowWindow()
+{
+    if(window)
+    {
+        if(window->visibility() == QWindow::Minimized)
+        {
+            window->showNormal();
+        }
+        window->show();
+        window->raise();
+        window->requestActivate();
+    }
+}
+
+void LedSlateApp::BuildTray()
+{
+    tray      = std::make_unique<QSystemTrayIcon>(QIcon(":/ledslate/branding/ledslate-icon-64.png"));
+    tray_menu = std::make_unique<QMenu>();
+
+    QAction* open = tray_menu->addAction("Open LED Slate");
+    connect(open, &QAction::triggered, this, &LedSlateApp::ShowWindow);
+
+    QAction* lights = tray_menu->addAction("Lights on");
+    lights->setCheckable(true);
+    lights->setChecked(backend->engine()->lightsOn());
+    connect(lights, &QAction::toggled, backend->engine(), &EffectEngine::setLightsOn);
+    connect(backend->engine(), &EffectEngine::changed, lights, [this, lights]()
+    {
+        QSignalBlocker block(lights);
+        lights->setChecked(backend->engine()->lightsOn());
+    });
+
+    QMenu* profiles = tray_menu->addMenu("Profiles");
+    connect(profiles, &QMenu::aboutToShow, this, [this, profiles]()
+    {
+        profiles->clear();
+        for(const QString& p : backend->profiles())
+        {
+            QAction* a = profiles->addAction(p);
+            connect(a, &QAction::triggered, this, [this, p]() { backend->loadProfile(p); });
+        }
+        if(profiles->isEmpty())
+        {
+            profiles->addAction("No profiles")->setEnabled(false);
+        }
+    });
+
+    tray_menu->addSeparator();
+    QAction* quit = tray_menu->addAction("Quit");
+    connect(quit, &QAction::triggered, qApp, &QApplication::quit);
+
+    tray->setContextMenu(tray_menu.get());
+    tray->setToolTip("LED Slate");
+    connect(tray.get(), &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason)
+    {
+        if(reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+        {
+            ShowWindow();
+        }
+    });
+    tray->show();
+}

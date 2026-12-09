@@ -848,3 +848,8 @@ message("HID Hotplug: Enabled")
 } else {
 message("HID Hotplug: Disabled")
 }
+
+#-----------------------------------------------------------------------------------------------#
+# LED Slate user interface (everything else lives in ledslate/)                                 #
+#-----------------------------------------------------------------------------------------------#
+include(ledslate/ledslate.pri)
