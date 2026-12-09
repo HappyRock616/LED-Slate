@@ -168,6 +168,7 @@ Item {
                             var h = CaseSetup.header(part.zone), sg = CaseSetup.segmentOf(part.f.id);
                             var name = h ? h.zone : "?";
                             if (sg && sg.of > 1) name += "  ·  " + (sg.index + 1) + " of " + sg.of + "  ·  " + sg.count + " LEDs";
+                            else if (sg && part.f.leds > 0) name += "  ·  " + sg.count + " LEDs";
                             return name;
                         }
                         color: "#E6E4DD"; font.family: Theme.font; font.pixelSize: 10

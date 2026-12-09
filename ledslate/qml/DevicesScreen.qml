@@ -308,7 +308,7 @@ Item {
                             id: ledCtl
                             readonly property var sg: chainCtl.sg
                             readonly property bool manual: partBar.part !== null && partBar.part.leds > 0
-                            visible: sg !== null && sg.of > 1
+                            visible: sg !== null                // every placed part: how many LEDs it really has
                             spacing: 4
                             StepButton { label: "−"; repeat: true; onClicked: CaseSetup.setLeds(canvas.selectedId, Math.max(1, ledCtl.sg.count - 1)) }
                             Text {
@@ -333,6 +333,8 @@ Item {
                     wrapMode: Text.WordWrap
                     text: CaseSetup.fixtures.length === 0
                           ? "Start by dragging parts from the left onto the case, or press Add usual parts."
+                          : partBar.part !== null && partBar.part.zone
+                          ? "Set LEDs to the number this part really has (fans usually have 8 to 16, the box or the maker's site says). A header's LEDs past its last part stay dark, and effects run only over the real ones."
                           : "Your PC is lighting each header in its own colour right now. Drag a header from the right onto each part that glows in that colour. A header on several parts shares its LEDs between them in chain order."
                     color: "#9A9890"; font.family: Theme.font; font.pixelSize: 11
                 }
@@ -391,8 +393,14 @@ Item {
                                     spacing: 0
                                     Text { text: hrow.modelData.zone; color: Theme.tx; font.family: Theme.font; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
                                     Text {
-                                        text: hrow.modelData.leds + (hrow.modelData.leds === 1 ? " LED" : " LEDs") + " · " + (hrow.parts.length > 1 ? "on " + hrow.parts.length + " parts"
-                                                 : hrow.placed ? "on " + CaseSetup.kindLabel(hrow.parts[0].kind) : "not placed yet")
+                                        text: {
+                                            CaseSetup.revision;
+                                            var total = hrow.modelData.leds;
+                                            if (!hrow.placed) return total + (total === 1 ? " LED" : " LEDs") + " · not placed yet";
+                                            var used = CaseSetup.usedLeds(hrow.modelData.key);
+                                            return (used < total ? used + " of " + total : total) + (total === 1 ? " LED" : " LEDs") + " · on "
+                                                 + (hrow.parts.length > 1 ? hrow.parts.length + " parts" : CaseSetup.kindLabel(hrow.parts[0].kind));
+                                        }
                                         color: hrow.placed ? Theme.tx2 : Theme.warn; font.family: Theme.font; font.pixelSize: 11
                                         elide: Text.ElideRight; Layout.fillWidth: true
                                     }

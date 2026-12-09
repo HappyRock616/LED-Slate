@@ -15,7 +15,9 @@
 #include <QColor>
 #include <QObject>
 #include <QVariantList>
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -85,6 +87,8 @@ public:
     int              LayoutZoneCount();
     int              LayoutShapeCount(const QString& shape);
     int              LayoutSegmentCount();               // parts placed (a header on 3 parts = 3)
+    int              UnusedLedCount();                   // slots past the parts' real LEDs
+    int              DarkSlotErrors();                   // unused slots that are lit (should be 0)
     static constexpr float CASE_ASPECT = 1.25f;          // case width / height, shared with CaseSetup.qml
 
     /*-----------------------------------------------------*\
@@ -109,6 +113,8 @@ private:
         std::vector<float>  y;
         std::vector<float>  seed;
         std::vector<unsigned int> last;             // last frame sent as RGBColor (skip repeats)
+        std::vector<float>  chain;                  // 0..1 along the LED's header (its real LEDs)
+        std::vector<unsigned char> used;            // 0 = slot past the header's real LEDs: kept dark
         bool                engaged      = false;   // Direct mode sent since Resume
         bool                warned_mode  = false;   // logged "left Direct mode" once
     };
@@ -119,6 +125,13 @@ public:
     \*-----------------------------------------------------*/
     int             ModeApplyCount() const { return mode_apply_count; }
     static QStringList SelfCheckPalettes();   // empty = OK
+    /*-----------------------------------------------------*\
+    | Speed slider 0..100 -> effect rate, exponential so    |
+    | the low end is very slow: a chase loop around its     |
+    | header takes about 4 min at 0, 50 s at 30, 18 s at    |
+    | 50 and about 1 s at 100                               |
+    \*-----------------------------------------------------*/
+    static float    SpeedFactor(int speed) { return 0.008f * std::pow(200.0f, (float)std::clamp(speed, 0, 100) / 100.0f); }
 
 private:
     std::atomic<int>    mode_apply_count { 0 };

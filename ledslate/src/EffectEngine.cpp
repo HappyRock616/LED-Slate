@@ -519,7 +519,7 @@ void EffectEngine::Run()
         if(lights_on && run_on_pc && fx != "static")
         {
             const float t      = std::chrono::duration<float>(frame_start - start).count();
-            const float sp     = 0.05f + (float)speed_value / 100.0f * 1.5f;
+            const float sp     = SpeedFactor(speed_value);
             const float bright = (float)brightness_value * (float)master_value / 10000.0f;
 
             std::lock_guard<std::mutex> lock(devices_mutex);
@@ -556,8 +556,14 @@ void EffectEngine::Run()
 
                 for(unsigned int l = 0; l < n; l++)
                 {
-                    const float x = d.x[l];
-                    const float y = d.y[l];
+                    if(l < d.used.size() && !d.used[l])
+                    {
+                        c->SetColor(l, ToRGBColor(0, 0, 0));
+                        continue;
+                    }
+                    const float x  = d.x[l];
+                    const float y  = d.y[l];
+                    const float ch = l < d.chain.size() ? d.chain[l] : 0.0f;
                     QColor col;
                     float  k = 1.0f;
 
@@ -582,15 +588,19 @@ void EffectEngine::Run()
                     }
                     else if(fx == "chase")
                     {
-                        const float head = Fract(t * sp * 0.5f) * (float)n;
-                        float dist = head - (float)l;
+                        /*---------------------------------*\
+                        | A comet along each header's chain |
+                        | (through its parts in order), the |
+                        | palette spread along the chain    |
+                        \*---------------------------------*/
+                        float dist = Fract(t * sp * 0.5f) - ch;
                         if(dist < 0.0f)
                         {
-                            dist += (float)n;
+                            dist += 1.0f;
                         }
-                        const float tail = std::max(3.0f, (float)n * 0.3f);
+                        const float tail = 0.3f;
                         k   = dist < tail ? std::pow(1.0f - dist / tail, 1.6f) : 0.05f;
-                        col = Sample(pal, (float)l / (float)n);
+                        col = Sample(pal, ch);
                     }
                     else if(fx == "stars")
                     {
@@ -716,16 +726,43 @@ void EffectEngine::BuildPositions(Device& d)
 {
     RGBController* c   = d.controller;
     const QString  key = DeviceModel::Key(c);
+    const unsigned int total = (unsigned int)d.x.size();
+    d.chain.assign(total, 0.0f);
+    d.used.assign(total, 1);
     for(unsigned int z = 0; z < c->GetZoneCount(); z++)
     {
-        QVariant entry = layout_map.value(key + "/" + QString::number(z));
+        unsigned int start = c->GetZoneStartIndex(z);
+        unsigned int count = c->GetZoneLEDsCount(z);
+
+        /*-------------------------------------------------*\
+        | Chain position 0..1 along the header, so effects  |
+        | run over each header's own LEDs. A placed header  |
+        | only has the LEDs its parts take: the rest of its |
+        | slots (ASRock reports 80) aren't real, stay dark  |
+        \*-------------------------------------------------*/
+        QVariant     entry   = layout_map.value(key + "/" + QString::number(z));
+        unsigned int covered = count;
+        if(entry.isValid() && entry.toMap().contains("segments"))
+        {
+            covered = 0;
+            for(const QVariant& sv : entry.toMap().value("segments").toList())
+            {
+                QVariantMap s = sv.toMap();
+                covered = std::max(covered, s.value("start", 0).toUInt() + s.value("count", 0).toUInt());
+            }
+            covered = std::min(covered, count);
+        }
+        for(unsigned int i = 0; i < count && start + i < total; i++)
+        {
+            d.used[start + i]  = i < covered ? 1 : 0;
+            d.chain[start + i] = covered > 0 ? (float)i / (float)covered : 0.0f;
+        }
+
         if(!entry.isValid())
         {
             continue;
         }
         QVariantMap  e     = entry.toMap();
-        unsigned int start = c->GetZoneStartIndex(z);
-        unsigned int count = c->GetZoneLEDsCount(z);
         if(e.contains("segments"))
         {
             /*-------------------------------------------------*\
@@ -821,6 +858,37 @@ int EffectEngine::LayoutShapeCount(const QString& shape)
         else if(e.value("shape").toString() == shape)
         {
             n++;
+        }
+    }
+    return n;
+}
+
+int EffectEngine::UnusedLedCount()
+{
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    int n = 0;
+    for(const Device& d : devices)
+    {
+        for(unsigned char u : d.used)
+        {
+            n += u ? 0 : 1;
+        }
+    }
+    return n;
+}
+
+int EffectEngine::DarkSlotErrors()
+{
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    int n = 0;
+    for(const Device& d : devices)
+    {
+        for(unsigned int l = 0; l < d.used.size() && l < d.controller->GetLEDCount(); l++)
+        {
+            if(!d.used[l] && d.controller->GetColor(l) != ToRGBColor(0, 0, 0))
+            {
+                n++;
+            }
         }
     }
     return n;

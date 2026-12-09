@@ -468,6 +468,24 @@ void LedSlateApp::RunSelfTest()
                     Diagnostics::Log(QString("Self-test drag and drop: %1 (parts %2 -> %3, assigned %4 -> %5, one header on %6 parts sharing %7 of %8 LEDs)")
                                          .arg(ok ? "OK" : "FAILED").arg(parts_before).arg(parts_after).arg(before).arg(after)
                                          .arg(segs.size()).arg(sum).arg(leds));
+                    /*-------------------------------------*\
+                    | Real LED counts: the two fans really  |
+                    | have 3 and 2 LEDs, so the header's    |
+                    | other 5 slots must stay dark          |
+                    \*-------------------------------------*/
+                    if(segs.size() == 2)
+                    {
+                        QVariant r;
+                        QMetaObject::invokeMethod(setup, "setLeds", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, segs[0].toMap().value("id")), Q_ARG(QVariant, 3));
+                        QMetaObject::invokeMethod(setup, "setLeds", Q_RETURN_ARG(QVariant, r), Q_ARG(QVariant, segs[1].toMap().value("id")), Q_ARG(QVariant, 2));
+                        int used = call("usedLeds", key).toInt();
+                        if(used != 5)
+                        {
+                            qWarning("Self-test LED counts: header uses %d LEDs after setting its parts to 3 + 2, expected 5", used);
+                        }
+                        Diagnostics::Log(QString("Self-test LED counts: parts set to 3 + 2, header uses %1 of %2 LEDs").arg(used).arg(leds));
+                    }
+                    canvas->setProperty("selectedId", segs.size() == 2 ? segs[1].toMap().value("id") : QVariant(-1));
                     QString after_file = QString("%1/%2b_devices-one-header-two-parts.png").arg(shots).arg(*index, 2, 10, QChar('0'));
                     Diagnostics::Log(QString("Self-test screenshot %1: %2")
                                          .arg(window->grabWindow().save(after_file) ? "saved" : "FAILED", QDir::toNativeSeparators(after_file)));
@@ -515,12 +533,44 @@ void LedSlateApp::RunSelfTest()
                 qWarning("Self-test: case layout has %d zone(s) placed, expected 4 (of %d)", placed, zones);
             }
             Diagnostics::Log(QString("Self-test case layout: %1 of %2 zones placed on %3 parts, %4 fan rows").arg(placed).arg(zones).arg(segments).arg(rows));
+            const int unused = fx->UnusedLedCount();
+            if(unused != 5)
+            {
+                qWarning("Self-test: %d LED slot(s) past the parts' real LEDs, expected 5", unused);
+            }
+
+            /*---------------------------------------------*\
+            | Speed scale: the slow end must be really slow |
+            | (a chase loop takes minutes), the top fast    |
+            \*---------------------------------------------*/
+            const float loop_slowest = 1.0f / (EffectEngine::SpeedFactor(0) * 0.5f);
+            const float loop_fastest = 1.0f / (EffectEngine::SpeedFactor(100) * 0.5f);
+            bool rising = true;
+            for(int s = 1; s <= 100; s++)
+            {
+                rising = rising && EffectEngine::SpeedFactor(s) > EffectEngine::SpeedFactor(s - 1);
+            }
+            if(loop_slowest < 120.0f || loop_fastest > 3.0f || !rising)
+            {
+                qWarning("Self-test speed scale: a chase loop takes %.0f s at speed 0 and %.1f s at 100 (want 120 s+ and 3 s or less), rising %d", loop_slowest, loop_fastest, rising);
+            }
+            Diagnostics::Log(QString("Self-test speed scale: chase loop %1 s at speed 0, %2 s at 6, %3 s at 50, %4 s at 100; %5 unused LED slots")
+                                 .arg(loop_slowest, 0, 'f', 0).arg(1.0f / (EffectEngine::SpeedFactor(6) * 0.5f), 0, 'f', 0)
+                                 .arg(1.0f / (EffectEngine::SpeedFactor(50) * 0.5f), 0, 'f', 0).arg(loop_fastest, 0, 'f', 1).arg(unused));
+
             const int     before  = fx->ModeApplyCount();
-            Diagnostics::Log("Self-test engine phase: PC effect (wave) for 6 s");
-            fx->setEffect("wave");
+            Diagnostics::Log("Self-test engine phase: PC effect (chase) for 6 s");
+            fx->setEffect("chase");
+            fx->setSpeed(100);
             fx->setRunOnPc(true);
             QTimer::singleShot(6000, this, [=]()
             {
+                const int lit = fx->DarkSlotErrors();
+                if(lit != 0)
+                {
+                    qWarning("Self-test: %d LED slot(s) past the parts' real LEDs were lit during the chase", lit);
+                }
+                Diagnostics::Log(QString("Self-test chase: %1 unused slot(s) lit (expected 0)").arg(lit));
                 int pc_switches = fx->ModeApplyCount() - before;
                 if(pc_switches > devices)
                 {

@@ -103,6 +103,11 @@ QtObject {
         }
         return out;
     }
+    function usedLeds(key) {                                                // LEDs the header's parts take
+        var segs = segmentsFor(key), n = 0;
+        for (var i = 0; i < segs.length; i++) n += segs[i].count;
+        return n;
+    }
     function segmentOf(id) {
         var f = fixture(id);
         if (!f || !f.zone) return null;
@@ -124,7 +129,8 @@ QtObject {
     function setLeds(id, n) {
         var f = fixture(id);
         if (!f) return;
-        f.leds = Math.max(0, n);                                             // 0 = automatic share
+        var h = f.zone ? header(f.zone) : null;
+        f.leds = Math.max(0, h ? Math.min(n, h.leds) : n);                    // 0 = automatic share
         changed();
     }
     function checkSegments() {                                              // self-test: shares add up per header
