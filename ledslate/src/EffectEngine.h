@@ -148,7 +148,10 @@ private:
     std::atomic<bool>   identify_on     { false };
     QVariantMap         identify_map;                   // guarded by params_mutex
     void            ParamsChanged();
-    QColor          Sample(const std::vector<QColor>& palette, float t) const;
+    QColor          Sample(const std::vector<QColor>& palette, float t) const;      // looping blend (waves)
+public:
+    static QColor   SampleBands(const std::vector<QColor>& palette, float u);     // 0..1 along a chain: one band per colour, no loop back
+private:
 
     DeviceModel*        model;
 

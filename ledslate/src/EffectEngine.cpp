@@ -241,6 +241,38 @@ QColor EffectEngine::Sample(const std::vector<QColor>& pal, float t) const
                             a.blueF()  + (b.blueF()  - a.blueF())  * k);
 }
 
+/*---------------------------------------------------------*\
+| Along a chain: each colour holds its own band, with a     |
+| short soft edge into the next. The last band never fades  |
+| back into the first (white into red read as pale pink)    |
+\*---------------------------------------------------------*/
+QColor EffectEngine::SampleBands(const std::vector<QColor>& pal, float u)
+{
+    const int n = (int)pal.size();
+    if(n == 0)
+    {
+        return QColor(Qt::white);
+    }
+    if(n == 1)
+    {
+        return pal[0];
+    }
+    const float pos  = std::clamp(u, 0.0f, 0.9999f) * (float)n;
+    const int   i    = std::min(n - 1, (int)pos);
+    const float f    = pos - (float)i;
+    const float edge = 0.8f;
+    if(i == n - 1 || f < edge)
+    {
+        return pal[i];
+    }
+    const float k = (f - edge) / (1.0f - edge);
+    const QColor& a = pal[i];
+    const QColor& b = pal[i + 1];
+    return QColor::fromRgbF(a.redF()   + (b.redF()   - a.redF())   * k,
+                            a.greenF() + (b.greenF() - a.greenF()) * k,
+                            a.blueF()  + (b.blueF()  - a.blueF())  * k);
+}
+
 static RGBColor Scale(const QColor& c, float k)
 {
     k = std::clamp(k, 0.0f, 1.0f);
@@ -600,7 +632,7 @@ void EffectEngine::Run()
                         }
                         const float tail = 0.3f;
                         k   = dist < tail ? std::pow(1.0f - dist / tail, 1.6f) : 0.05f;
-                        col = Sample(pal, ch);
+                        col = SampleBands(pal, ch);
                     }
                     else if(fx == "stars")
                     {
@@ -704,6 +736,25 @@ QStringList EffectEngine::SelfCheckPalettes()
         if(IsRainbow(c.pal) != c.rainbow)
         {
             errors.append(QString("palette %1: rainbow=%2, expected %3").arg(c.name).arg(IsRainbow(c.pal)).arg(c.rainbow));
+        }
+    }
+
+    /*-----------------------------------------------------*\
+    | Chase colours along a chain: red, green, white bands, |
+    | and the end of the chain is white, not pink           |
+    \*-----------------------------------------------------*/
+    const std::vector<QColor> rgw = { QColor("#FF0000"), QColor("#00FF00"), QColor("#FFFFFF") };
+    const struct { float u; const char* want; } bands[] =
+    {
+        { 0.00f, "#ff0000" }, { 0.20f, "#ff0000" }, { 0.40f, "#00ff00" }, { 0.60f, "#00ff00" },
+        { 0.70f, "#ffffff" }, { 0.99f, "#ffffff" }, { 1.00f, "#ffffff" },
+    };
+    for(const auto& b : bands)
+    {
+        QString got = SampleBands(rgw, b.u).name();
+        if(got != b.want)
+        {
+            errors.append(QString("chase bands: at %1 along the chain got %2, expected %3").arg(b.u).arg(got, b.want));
         }
     }
     return errors;
