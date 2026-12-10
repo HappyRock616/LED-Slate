@@ -36,8 +36,11 @@ Needs MSVC 2022 Build Tools, Qt 6.8.3 (msvc2022_64) and jom. Set their paths in 
 | `ledslate\scripts\run-ledslate.ps1` | Runs the build on real hardware and prints the log |
 | `ledslate\scripts\install-ledslate.ps1` | Copies the build to `dist\LEDSlate`, adds Startup and desktop shortcuts, and starts it |
 | `ledslate\scripts\handover-from-openrgb.ps1` | Stops OpenRGB starting at login (`-Undo` reverses it) |
+| `ledslate\scripts\traytest.ps1` | Tray stress test on the real desktop: sends a running copy the tray messages Windows sends for right-click, left-click and double-click and checks it survives. Start a build copy with `LEDSLATE_TRAYTEST=1` (it then runs beside the installed copy and also opens the Profiles submenu on each right-click) |
+| `ledslate\marketing\make-marketing.ps1` | Builds the README images in `docs\images` from a self-test screenshot folder |
 
-Logs go to `logs\` next to the exe.
+Logs go to `logs\` next to the exe. A crash writes a minidump there and logs the call stack. A copy running from the
+build folder shows "LED Slate (test build)" as its tray tooltip.
 
 ## Licence
 

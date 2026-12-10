@@ -300,7 +300,7 @@ void LedSlateApp::RunSelfTest()
 
     /*-----------------------------------------------------*\
     | Start-up race / unplug: the case setup must survive a |
-    | device that isn't there (Darren's ASRock board shows  |
+    | device that isn't there (an ASRock board can show     |
     | up ~20 s after start). Unregister the board: every    |
     | part and the saved setup stay, the page says it's     |
     | waiting; register it again: all parts are back        |

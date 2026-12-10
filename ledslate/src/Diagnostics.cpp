@@ -90,7 +90,7 @@ namespace
     /*-------------------------------------------------*\
     | Crash call stack into the log: module + offset    |
     | and the nearest symbol dbghelp can find (exports  |
-    | when there's no PDB), so a crash on Darren's PC   |
+    | when there's no PDB), so a crash on a user's PC   |
     | can be traced without a debugger                  |
     \*-------------------------------------------------*/
     void CrashLine(const char* text)

@@ -1,176 +1,104 @@
-## ![OpenRGB](Documentation/Images/OpenRGB.png "OpenRGB Logo")
+<img src="ledslate/branding/ledslate-icon-256.png" width="96" align="right" alt="LED Slate icon">
 
-![Pipeline Status](https://gitlab.com/CalcProgrammer1/OpenRGB/badges/master/pipeline.svg)
+# LED Slate
 
-One of the biggest complaints about RGB is the software ecosystem surrounding it.  Every manufacturer has their own app, their own brand, their own style.  If you want to mix and match devices, you end up with a ton of conflicting, functionally identical apps competing for your background resources.  On top of that, these apps are proprietary and Windows-only.  Some even require online accounts.  What if there was a way to control all of your RGB devices from a single app, on Windows, Linux, and MacOS, without any nonsense?  That is what OpenRGB sets out to achieve.  One app to rule them all.
+**Your PC's lighting, dressed for every season. Automatically.**
 
-## Features
+![LED Slate](docs/images/hero.png)
 
-* Set colors and select effect modes for a wide variety of RGB hardware
-* Save and load profiles
-* Control lighting from third party software using the OpenRGB SDK
-* Command line interface
-* Connect multiple instances of OpenRGB to synchronize lighting across multiple PCs
-* Can operate standalone or in a client/headless server configuration
-* View device information
-* No official/manufacturer software required
-* Graphical view of device LEDs makes creating custom patterns easy
+LED Slate is a free, open-source RGB lighting app for Windows. Pick one of 13 prebuilt themes, or turn on
+**Follow the calendar** and forget about it. Christmas lights go on for December, pumpkin and potion colours for
+Halloween, and the seasons fill in everything between. It drives your fans, strips, pump, GPU and motherboard
+headers from one place, with no manufacturer apps and no accounts.
 
-![OpenRGB_Device_View](Documentation/Images/OpenRGB_Screenshot.png "OpenRGB Device View Screenshot")
+Under the hood it's built on [OpenRGB](https://codeberg.org/OpenRGB/OpenRGB) 1.1, so it supports the same wide
+range of RGB hardware, with a new interface on top.
 
-## Website
+## 13 prebuilt themes
 
-* Check out our website at [openrgb.org](https://openrgb.org)
+![13 prebuilt themes](docs/images/themes.png)
 
-## Supported Devices
+Every theme comes with its own colours, effect, speed and brightness, tuned to look right on real fans:
 
-* See the [Supported Devices](https://openrgb.org/devices.html) page for the current list of supported devices.
+| Seasons | Holidays |
+|---|---|
+| **Winter**: snow twinkling on deep blue | **New Year's**: gold with champagne sparkles |
+| **Spring**: fresh greens and blossom pastels | **Valentine's Day**: slow red and pink heartbeat |
+| **Summer**: sun, sand and sea | **St. Patrick's Day**: shamrock greens with a little gold |
+| **Fall**: falling leaves in orange, rust and gold | **Easter**: painted-egg pastels |
+| | **Memorial, Labor & Veterans Day**: calm red, white and blue |
+| | **Independence Day**: red, white and blue fireworks |
+| | **Halloween**: pumpkin, potion and slime |
+| | **Thanksgiving**: warm harvest glow |
+| | **Christmas**: red, green and white running lights |
 
-## WARNING!
+One click applies a theme to the whole PC. You can still change its colours, effect and speed on the Lighting
+tab afterwards.
 
-This project interacts directly with hardware using reverse engineered protocols.  While we do our best to make sure we're sending the right data, there is always some risk in sending data to hardware when we don't understand exactly how that hardware works.  There have been issues in the past with certain hardware getting damaged/bricked and we have either disabled or fixed the offending code.  That said, with OpenRGB always changing and the landscape of RGB devices being of widely varying quality, we can't guarantee it won't happen again.  By installing and using OpenRGB you accept this risk.
+## Calendar sync: automatic switching
 
-## Download OpenRGB
+![Follows the calendar](docs/images/calendar.png)
 
-  * Pre-built binaries are available for the following platforms:
-    * Windows
-    * Linux (AppImage, .deb, and .rpm)
-    * MacOS
-  * Released versions are available to download on [OpenRGB.org](https://openrgb.org/releases.html) or under [Releases](https://gitlab.com/CalcProgrammer1/OpenRGB/-/releases/permalink/latest).
-  * Experimental (aka Pipeline) versions are available to download on [OpenRGB.org](https://openrgb.org/index.html#pl).
-  * On Windows, you will need the **Microsoft Visual 2019 C++ runtime** installed.  You can get it [here](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170#latest-supported-redistributable-version).
-  * An official Flatpak release is [available on Flathub](https://flathub.org/apps/details/org.openrgb.OpenRGB)
-    * Note: If using the AppImage or Flatpak versions, ensure you [install the latest udev rules](Documentation/UdevRules.md).
-  * Released versions are officially packaged for various distributions including Alpine, Fedora, and Arch.
-  * Arch users can also install from the [Extra repository](https://archlinux.org/packages/extra/x86_64/openrgb/) or from the AUR for the [pipeline](https://aur.archlinux.org/packages/openrgb-git/) version.
+Turn on **Follow the calendar** on the Themes tab once:
 
-## Compile OpenRGB
+- **Holidays win over seasons** while they're on, then the season comes back by itself.
+- **It switches at start-up and the moment the date changes**, so a PC left on overnight wakes up in the new theme.
+- **Moving holidays are worked out every year**: Easter (computed, not a table), Thanksgiving week and the
+  Memorial, Labor and Veterans Day weekends.
+- **Your choice wins.** Pick any theme by hand and it stays until the next calendar change.
+- The Themes tab always shows **today's pick** and marks the theme that's **on now**.
 
-  * Instructions for compiling from source are [available here](Documentation/Compiling.md).
+## Your PC, drawn live
 
-## Setup Device Access
+![Your PC, drawn live](docs/images/case-setup.png)
 
-  * After installing OpenRGB, please see the [SMBus Access](Documentation/SMBusAccess.md) and [USB Access](Documentation/USBAccess.md) pages for instructions on setting up access to your RGB devices.
+On the Devices tab you build a picture of your own case:
 
-## Join Our Discord
+1. Pick a case outline (dual chamber, mid tower or plain).
+2. Drop fans, fan rows, LED strips, the GPU light, RAM, the pump and a logo onto it.
+3. Drag each header onto every part it lights. While the page is open, each header on the real PC glows in its own
+   colour, so you can see which is which. One header can light several parts, chained or split through a hub.
 
-* https://discord.gg/AQwjJPY
+The Lighting tab then shows your case with live colours, and the PC effects follow the real layout, fan by fan.
+A **colour check** and a per-header **R/G swap** fix LEDs that are wired with red and green the other way round.
 
-## Follow Us On Mastodon
+## Effects on every LED
 
-* https://floss.social/@OpenRGB
+![Effects on every LED](docs/images/effects.png)
 
-## Visit Our Lemmy Community
+- **Six effects:** static, breathing, wave, spectrum, chaser and starry night, with your own palette, speed,
+  brightness and direction.
+- **Runs on this PC or on the devices.** Per-LED effects stream from the PC. Or hand the theme to each device's
+  built-in modes and LED Slate stays out of the way.
+- **Profiles** with colour previews for each device. Deleted profiles go to the Recycle Bin.
+- **Lives in the tray.** Close the window and the lighting keeps running. It starts with Windows and only runs once.
+- **Five app colour themes**, dark and light, to match your desk.
+- Keeps OpenRGB's **SDK server** (`--server`, port 6742) for apps that talk to OpenRGB.
 
-* https://lemmy.ml/c/OpenRGB
+## Get it
 
-## How-Tos and FAQs
+There's no installer yet. Build it from source:
 
-* [Windows Setup and Usage](https://gitlab.com/OpenRGBDevelopers/OpenRGB-Wiki/-/blob/stable/User-Documentation/OpenRGB-Windows-Setup-and-Usage.md)
-* [Frequently Asked Questions](https://gitlab.com/OpenRGBDevelopers/OpenRGB-Wiki/-/blob/stable/User-Documentation/Frequently-Asked-Questions.md)
+1. Install MSVC 2022 Build Tools, Qt 6.8.3 (msvc2022_64) and jom, and set their paths in `ledslate\scripts\env.bat`.
+2. Run `ledslate\scripts\build-ledslate.bat`.
+3. Run `ledslate\scripts\install-ledslate.ps1`. It copies the app to `dist\LEDSlate`, adds Start-up and desktop
+   shortcuts, and starts it.
 
-## Support OpenRGB
+If OpenRGB already starts with Windows, `ledslate\scripts\handover-from-openrgb.ps1` hands that over to LED Slate
+(`-Undo` reverses it). LED Slate uses OpenRGB's settings folder, so your device settings carry over.
 
-* OpenRGB is a project I created to solve a problem I had with the RGB ecosystem.  My goal isn't to make money off of this project.  That said, people have requested to donate, and donations allow me to buy more RGB stuff to reverse engineer.
-* [Donate via PayPal](https://www.paypal.com/cgi-bin/webscr?cmd=_donations&business=4VPTFMD3G4QVG&item_name=OpenRGB+Development&currency_code=USD&source=url)
-* [Become a Patron](https://www.patreon.com/CalcProgrammer1) (I'm not doing any Patreon-exclusive content, it's purely for donation)
-* Donate via Bitcoin: 1N83YPu7btXYadPS1neB9zX7X1QTdpyZQ
+Developer notes, the self-test and the tray stress test are in [ledslate/README.md](ledslate/README.md).
 
-## History of OpenRGB
+## A word of warning
 
-* OpenRGB is a continuation of OpenAuraSDK, which itself was created out of reverse engineering work done on the Keyboard Visualizer project.  For a complete history of the RGB projects that led to OpenRGB's creation, see the [History page](https://gitlab.com/OpenRGBDevelopers/OpenRGB-Wiki/-/blob/stable/History-of-OpenRGB.md).
+LED Slate talks to RGB hardware through OpenRGB's reverse-engineered protocols. OpenRGB's
+[warning](Documentation/OpenRGB-README.md#warning) applies here too: there's always some risk in sending data to
+hardware whose protocol isn't officially documented.
 
-## Contributing
+## Credits and licence
 
-* Want to contribute support for a new device?  Check out the [RGBController API](Documentation/RGBControllerAPI.md) page for documentation of how OpenRGB implements device control.
-* Want to create a new OpenRGB SDK client implementation?  Check out the [OpenRGB SDK Documentation](Documentation/OpenRGBSDK.md) page for documentation of how the OpenRGB SDK network protocol functions.
-* Please read the [Contributing Guidelines](CONTRIBUTING.md) before starting work on your new changes.
+LED Slate is a fork of [OpenRGB](https://codeberg.org/OpenRGB/OpenRGB) by Adam Honse and the OpenRGB contributors.
+All the device support is theirs; LED Slate adds the interface, themes, calendar, case view and effect engine.
+OpenRGB's original README is in [Documentation/OpenRGB-README.md](Documentation/OpenRGB-README.md).
 
-## OpenRGB SDK
-
-* OpenRGB provides a network interface for controlling supported RGB devices from other software.  These projects implement the OpenRGB SDK and provide additional ways for you to control your lighting setup.
-
-  * [OpenRGB Python Client](https://github.com/jath03/openrgb-python) (by jath03)
-  * [OpenRGB Python Client (deprecated)](https://github.com/bahorn/OpenRGB-PyClient) (by bahorn)  
-  * [OpenRGB Node.js Client](https://github.com/vlakreeh/openrgb) (by vlakreeh)
-  * [D-Bus Connector for OpenRGB](https://github.com/Vinno97/OpenRGB-DBus-Connector) (by Vinno97)
-  * [OpenRGB.NET - C# OpenRGB Client](https://github.com/diogotr7/OpenRGB.NET) (by diogotr7)
-  * [OpenRGB-Client - Java Client](https://gitlab.com/mguimard/openrgb-client) (by morg)
-  * [OpenRGB-SDK - NodeJS client](https://www.npmjs.com/package/openrgb-sdk) (by Mola19)
-  * [OpenRGB-cppSDK - C++ client](https://github.com/Youda008/OpenRGB-cppSDK) (by Youda008)
-  * [openrgb-rs2 - Rust client](https://github.com/Achtuur/openrgb-rs2) (by nicoulaj & Achtuur)
-
-## Applications Supporting OpenRGB SDK
-
-* While OpenRGB itself only provides control over the lighting effects built into hardware, several open source applications can use the OpenRGB SDK to provide synchronized lighting effects for your devices.
-
-  * [Keyboard Visualizer](https://gitlab.com/CalcProgrammer1/KeyboardVisualizer) (by CalcProgrammer1)
-  * [OpenRGB E1.31 Receiver](https://gitlab.com/CalcProgrammer1/OpenRGBE131Receiver) (by me)
-  * [Aurora](https://github.com/Aurora-RGB/Aurora) (OpenRGB support added by diogotr7)
-  * [Artemis](https://github.com/Artemis-RGB/Artemis) (OpenRGB support added by diogotr7)
-  * [RemoteLight](https://github.com/Drumber/RemoteLight) (by Drumber, requires OpenRGB plugin)
-  * [OpenRGB-python-FX](https://github.com/herosilas12/OpenRGB-python-FX) (by herosilas12)
-  * [AllMyLights](https://github.com/sparten11740/allmylights) (by sparten11740)
-  * [OpenRGBRemote](https://gitlab.com/mguimard/openrgbremote) (by morg)
-  * [PiLED](https://github.com/PolisanTheEasyNick/PiLED) (by PolisanTheEasyNick)
-
-## OpenRGB Plugins
-
-* OpenRGB provides a plugin interface for adding features to the OpenRGB application.  The following projects provide additional functionality in the form of plugins.
-
-  * [OpenRGB Effects Plugin](https://gitlab.com/OpenRGBDevelopers/OpenRGBEffectsPlugin) (by herosilas12, morg)
-  * [OpenRGB Visual Map Plugin](https://gitlab.com/OpenRGBDevelopers/OpenRGBVisualMapPlugin) (by morg)
-  * [OpenRGB E1.31 Receiver Plugin](https://gitlab.com/OpenRGBDevelopers/OpenRGBE131ReceiverPlugin) (by CalcProgrammer1)
-  * [OpenRGB Scheduler Plugin](https://gitlab.com/OpenRGBDevelopers/OpenRGBSchedulerPlugin) (by morg)
-  * [OpenRGB Skin Plugin](https://gitlab.com/OpenRGBDevelopers/openrgbskinplugin) (by morg)
-  * [OpenRGB Hardware Sync Plugin](https://gitlab.com/OpenRGBDevelopers/OpenRGBHardwareSyncPlugin) (by morg)
-  * [OpenRGB Http Hook Plugin](https://gitlab.com/OpenRGBDevelopers/OpenRGBHttpHookPlugin) (by morg)
-  * [OpenRGB Razer Extras Plugin](https://gitlab.com/OpenRGBDevelopers/OpenRGBRazerExtrasPlugin) (by morg)
-  * [OpenRGB Fan Hardware Sync Plugin](https://gitlab.com/OpenRGBDevelopers/OpenRGBFanSyncPlugin) (by Shady)
-  * [OpenRGB Ambient Plugin](https://github.com/krojew/OpenRGB-Ambient) (by krojew)
-
-## Projects Used
-
-* OpenRGB directly relies upon these projects.
-  * PawnIO: https://pawnio.eu/
-  * libusb: https://github.com/libusb/libusb
-  * hidapi: https://github.com/libusb/hidapi
-  * libe131: https://github.com/hhromic/libe131
-  * NVFC: https://github.com/graphitemaster/NVFC
-  * Qt-Plus (ColorWheel): https://github.com/liuyanghejerry/Qt-Plus
-  * AMD ADL Libraries: https://github.com/GPUOpen-LibrariesAndSDKs/display-library
-  * hueplusplus: https://github.com/enwi/hueplusplus
-  * httplib: https://github.com/yhirose/cpp-httplib
-  * mdns: https://github.com/mjansson/mdns
-  * macUSPCIO: https://github.com/ShadyNawara/macUSPCIO
-
-## Projects Researched
-
-* While no code from these projects directly made its way into OpenRGB, these projects have been invaluable resources for protocol information.
-
-  * OpenRazer: https://github.com/openrazer/openrazer
-  * OpenRazer-Win32: https://github.com/CalcProgrammer1/openrazer-win32
-  * ckb-next: https://github.com/ckb-next/ckb-next
-  * linux_thermaltake_riing: https://github.com/chestm007/linux_thermaltake_riing
-  * Aura Addressable Header Controller: https://gitlab.com/cneil02/aura-addressable-header-controller
-  * OpenPyAURA: https://gitlab.com/thelastguardian/openpyaura
-  * AsrLed: https://github.com/EUA/AsrLed
-  * asrock-leds: https://github.com/RattyDAVE/asrock-leds
-  * hue-plus: https://github.com/kusti8/hue-plus
-  * rogauracore: https://github.com/wroberts/rogauracore
-  * msi-rgb: https://github.com/nagisa/msi-rgb
-  * OpenCorsairLink: https://github.com/audiohacked/OpenCorsairLink
-  * msi-keyboard: https://github.com/bparker06/msi-keyboard
-  * rivalcfg: https://github.com/flozz/rivalcfg
-  * VRMTool: https://github.com/rbrune/VRMtool
-  * g810-led: https://github.com/MatMoul/g810-led
-  * liquidctl: https://github.com/jonasmalacofilho/liquidctl
-  * kraken-unleashed: https://github.com/Cesarsk/kraken-unleashed
-  * Annemone: https://github.com/manualmanul/Annemone
-  * libcmmk: https://github.com/chmod222/libcmmk
-  * Signal RGB Plugins: https://gitlab.com/signalrgb/signal-plugins/-/tree/master/Plugins
-  * k550-macos: https://github.com/vookimedlo/ck550-macos/tree/master
-  * luxafor-python: https://github.com/vmitchell85/luxafor-python
-  * dreamcheekyusb: https://github.com/gbrayut/dreamcheekyusb
-  * omen-light: https://github.com/chiahsing/omen-light
-  
+GPL-2.0-or-later, the same as OpenRGB. See [LICENSE](LICENSE).
