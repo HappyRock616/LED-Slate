@@ -166,7 +166,8 @@ Item {
                             cv.rev;
                             if (!part.assigned) return "Drop a header here";
                             var h = CaseSetup.header(part.zone), sg = CaseSetup.segmentOf(part.f.id);
-                            var name = h ? h.zone : "?";
+                            if (!h) return Backend.detecting ? "header not found yet…" : "header not found";
+                            var name = h.zone;
                             if (sg && CaseSetup.isSplit(part.zone)) name += "  ·  split  ·  " + sg.count + " LEDs";
                             else if (sg && sg.of > 1) name += "  ·  " + (sg.index + 1) + " of " + sg.of + "  ·  " + sg.count + " LEDs";
                             else if (sg && part.f.leds > 0) name += "  ·  " + sg.count + " LEDs";

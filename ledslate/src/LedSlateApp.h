@@ -31,6 +31,7 @@ public:
 private:
     void ShowWindow();
     void BuildTray();
+    void BuildTrayMenu();
     void AddSelfTestDevices();
     void RunSelfTest();
 

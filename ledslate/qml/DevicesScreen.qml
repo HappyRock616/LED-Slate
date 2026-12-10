@@ -243,6 +243,25 @@ Item {
                     identifyColors: true
                 }
 
+                // Saved parts whose headers aren't detected yet (start-up) or are gone: say so, instead of
+                // looking like the setup was lost
+                Rectangle {
+                    objectName: "waitingBanner"
+                    readonly property string msg: { CaseSetup.revision; Backend.detecting; Backend.detectionPercent; return CaseSetup.waitingText() }
+                    visible: msg !== ""
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: parent.top; anchors.topMargin: canvas.anchors.topMargin + 6
+                    width: Math.min(parent.width - 40, 560); height: waitText.implicitHeight + 16
+                    radius: 8; color: "#2A2414"; border.width: 1; border.color: Theme.warn
+                    z: 20
+                    Text {
+                        id: waitText
+                        x: 12; y: 8; width: parent.width - 24
+                        text: parent.msg; wrapMode: Text.WordWrap
+                        color: "#F1EFE8"; font.family: Theme.font; font.pixelSize: 12
+                    }
+                }
+
                 // toolbar for the selected part
                 Rectangle {
                     id: partBar

@@ -20,10 +20,10 @@ static HANDLE         show_event = NULL;
 bool SingleInstance::AnotherIsRunning()
 {
     /*-----------------------------------------------------*\
-    | The self-test runs beside the installed copy on       |
-    | purpose (fake devices, its own config)                |
+    | The self-test and the tray stress test run beside the |
+    | installed copy on purpose (fake devices, own config)  |
     \*-----------------------------------------------------*/
-    if(qEnvironmentVariableIntValue("LEDSLATE_SELFTEST") == 1)
+    if(qEnvironmentVariableIntValue("LEDSLATE_SELFTEST") == 1 || qEnvironmentVariableIntValue("LEDSLATE_TRAYTEST") == 1)
     {
         return false;
     }

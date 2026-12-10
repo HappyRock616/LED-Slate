@@ -8,12 +8,14 @@
 
 #include "LedSlateApp.h"
 #include "Backend.h"
+#include "DeviceModel.h"
 #include "Diagnostics.h"
 #include "SingleInstance.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QIcon>
+#include <QCursor>
 #include <QMenu>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -109,6 +111,26 @@ LedSlateApp::~LedSlateApp()
 void LedSlateApp::Start(bool minimized)
 {
     Diagnostics::Install();
+
+    /*-----------------------------------------------------*\
+    | Crash-capture test (LEDSLATE_CRASHTEST=stack|null):   |
+    | the log must name the crash and a minidump be written |
+    \*-----------------------------------------------------*/
+    const QString crashtest = qEnvironmentVariable("LEDSLATE_CRASHTEST");
+    if(!crashtest.isEmpty())
+    {
+        QTimer::singleShot(1500, qApp, [crashtest]()
+        {
+            Diagnostics::Log("Crash test: " + crashtest);
+            if(crashtest == "stack")
+            {
+                struct R { static int Down(volatile int n) { volatile char pad[4096]; pad[0] = (char)n; return Down(n + 1) + pad[0]; } };
+                R::Down(0);
+            }
+            *(volatile int*)nullptr = 1;
+        });
+    }
+
     selftest = qEnvironmentVariableIsSet("LEDSLATE_SELFTEST");
     if(selftest)
     {
@@ -274,6 +296,90 @@ void LedSlateApp::RunSelfTest()
     if(!setup || !QMetaObject::invokeMethod(setup, "selfTestSetup", Q_RETURN_ARG(QVariant, assigned)) || assigned.toInt() != 4)
     {
         qWarning("Self-test: case setup gave %d assigned part(s), expected 4", assigned.toInt());
+    }
+
+    /*-----------------------------------------------------*\
+    | Start-up race / unplug: the case setup must survive a |
+    | device that isn't there (Darren's ASRock board shows  |
+    | up ~20 s after start). Unregister the board: every    |
+    | part and the saved setup stay, the page says it's     |
+    | waiting; register it again: all parts are back        |
+    \*-----------------------------------------------------*/
+    if(setup)
+    {
+        RGBController* board_ctl = nullptr;
+        for(RGBController* c : ResourceManager::get()->GetRGBControllers())
+        {
+            if(c->GetName() == "Debug ASRock-style Board")
+            {
+                board_ctl = c;
+            }
+        }
+        auto saved_parts = [this]()
+        {
+            int n = 0;
+            for(const QVariant& f : backend->setting("caseSetup").toMap().value("fixtures").toList())
+            {
+                n += f.toMap().value("zone").toString().isEmpty() ? 0 : 1;
+            }
+            return n;
+        };
+        auto call_int = [setup](const char* fn)
+        {
+            QVariant v;
+            QMetaObject::invokeMethod(setup, fn, Q_RETURN_ARG(QVariant, v));
+            return v.toInt();
+        };
+        auto wait_devices = [this](int want)
+        {
+            QElapsedTimer w;
+            w.start();
+            while(backend->devices()->rowCount() != want && w.elapsed() < 3000)
+            {
+                QCoreApplication::processEvents();
+                QThread::msleep(10);
+            }
+            QCoreApplication::processEvents();
+            return backend->devices()->rowCount();
+        };
+        const int devices_before = backend->devices()->rowCount();
+        const int parts_before   = saved_parts();
+        if(!board_ctl)
+        {
+            qWarning("Self-test unplug: no Debug ASRock-style Board to unplug");
+        }
+        else
+        {
+            DetectionManager::get()->UnregisterRGBController(board_ctl);
+            ResourceManager::get()->UpdateDeviceList();
+            const int devices_gone = wait_devices(devices_before - 1);
+            const int missing      = call_int("missingHeaders");
+            QVariant  wait_text;
+            QMetaObject::invokeMethod(setup, "waitingText", Q_RETURN_ARG(QVariant, wait_text));
+            const int parts_gone   = saved_parts();
+            const int assigned_gone = call_int("assignedCount");
+            window->setProperty("screen", "devices");
+            QCoreApplication::processEvents();
+            QThread::msleep(150);
+            QCoreApplication::processEvents();
+            QString shot = shots + "/00b_devices-board-not-found-yet.png";
+            window->grabWindow().save(shot);
+
+            DetectionManager::get()->RegisterRGBController(board_ctl);
+            ResourceManager::get()->UpdateDeviceList();
+            const int devices_back = wait_devices(devices_before);
+            const int missing_back = call_int("missingHeaders");
+            const int assigned_back = call_int("assignedCount");
+            if(devices_gone != devices_before - 1 || missing != 2 || wait_text.toString().isEmpty() || parts_gone != parts_before
+               || assigned_gone != 4 || devices_back != devices_before || missing_back != 0 || assigned_back != 4 || saved_parts() != parts_before)
+            {
+                qWarning("Self-test unplug: devices %d -> %d -> %d, headers missing %d then %d, parts %d/%d/%d saved, %d/%d assigned, banner '%s'",
+                         devices_before, devices_gone, devices_back, missing, missing_back, parts_before, parts_gone, saved_parts(),
+                         assigned_gone, assigned_back, qPrintable(wait_text.toString()));
+            }
+            Diagnostics::Log(QString("Self-test unplug: board gone -> %1 header(s) waiting, %2 of %3 parts still saved, banner shown; board back -> %4 waiting, %5 parts assigned. Screenshot %6")
+                                 .arg(missing).arg(parts_gone).arg(parts_before).arg(missing_back).arg(assigned_back).arg(QDir::toNativeSeparators(shot)));
+        }
     }
     auto identify_ok = std::make_shared<bool>(false);
     backend->engine()->setRunOnPc(true);                 // live colours in the screenshots
@@ -736,6 +842,42 @@ void LedSlateApp::RunSelfTest()
                     qWarning("Self-test chaser: a header with 9+ LEDs showed %d colour(s), expected red, green and white", hues);
                 }
                 Diagnostics::Log(QString("Self-test chase: %1 unused slot(s) lit (expected 0), fewest colours on a header %2 (expected 3)").arg(lit).arg(hues));
+
+                /*-----------------------------------------*\
+                | Tray menu: opens as LED Slate's own menu  |
+                | (no native one) and the Profiles submenu  |
+                | refills itself when opened, twice         |
+                \*-----------------------------------------*/
+                BuildTrayMenu();
+                QMenu* profiles_menu = nullptr;
+                for(QAction* a : tray_menu->actions())
+                {
+                    if(a->menu())
+                    {
+                        profiles_menu = a->menu();
+                    }
+                }
+                // offscreen has no popups: run what opening does (aboutToShow refills Profiles)
+                QCoreApplication::processEvents();
+                int filled = -1;
+                if(profiles_menu)
+                {
+                    for(int round = 0; round < 2; round++)
+                    {
+                        emit profiles_menu->aboutToShow();
+                        QCoreApplication::processEvents();
+                        filled = profiles_menu->actions().size();
+                        emit profiles_menu->aboutToHide();
+                        QCoreApplication::processEvents();
+                    }
+                }
+                const bool menu_shown = !tray_menu->actions().isEmpty();
+                tray_menu->hide();
+                if(!menu_shown || filled < 1 || tray_menu->actions().size() < 4)
+                {
+                    qWarning("Self-test tray menu: shown %d, %d item(s), Profiles submenu %d entr(ies)", menu_shown, (int)tray_menu->actions().size(), filled);
+                }
+                Diagnostics::Log(QString("Self-test tray menu: opened with %1 items, Profiles submenu refilled twice with %2 entr(ies)").arg(tray_menu->actions().size()).arg(filled));
                 int pc_switches = fx->ModeApplyCount() - before;
                 if(pc_switches > devices)
                 {
@@ -797,9 +939,8 @@ void LedSlateApp::ShowWindow()
     }
 }
 
-void LedSlateApp::BuildTray()
+void LedSlateApp::BuildTrayMenu()
 {
-    tray      = std::make_unique<QSystemTrayIcon>(QIcon(":/ledslate/branding/ledslate-icon-64.png"));
     tray_menu = std::make_unique<QMenu>();
 
     QAction* open = tray_menu->addAction("Open LED Slate");
@@ -834,13 +975,64 @@ void LedSlateApp::BuildTray()
     QAction* quit = tray_menu->addAction("Quit");
     connect(quit, &QAction::triggered, qApp, &QApplication::quit);
 
-    tray->setContextMenu(tray_menu.get());
-    tray->setToolTip("LED Slate");
+}
+
+void LedSlateApp::BuildTray()
+{
+    tray = std::make_unique<QSystemTrayIcon>(QIcon(":/ledslate/branding/ledslate-icon-64.png"));
+    BuildTrayMenu();
+
+    /*-----------------------------------------------------*\
+    | No setContextMenu: Qt 6.8 then shows a native Windows |
+    | menu, and refreshing the Profiles submenu while it    |
+    | opens recursed inside qwindows.dll until the stack    |
+    | overflowed (right-click = crash). LED Slate shows its |
+    | own Qt menu at the cursor instead                     |
+    \*-----------------------------------------------------*/
+    /*-----------------------------------------------------*\
+    | Windows lists a tray icon per exe path: a copy run    |
+    | from the build folder says so, so it can be told      |
+    | apart from the installed one in Settings              |
+    \*-----------------------------------------------------*/
+    const bool installed = QCoreApplication::applicationDirPath().contains("/dist/", Qt::CaseInsensitive);
+    tray->setToolTip(installed ? "LED Slate" : "LED Slate (test build)");
     connect(tray.get(), &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason)
     {
         if(reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
         {
             ShowWindow();
+        }
+        else if(reason == QSystemTrayIcon::Context)
+        {
+            Diagnostics::Log("Tray menu opened");
+            tray_menu->popup(QCursor::pos());
+            tray_menu->activateWindow();
+
+            /*---------------------------------------------*\
+            | Tray stress test (LEDSLATE_TRAYTEST=1, real   |
+            | desktop): also open the Profiles submenu the  |
+            | way hovering does, then close both            |
+            \*---------------------------------------------*/
+            if(qEnvironmentVariableIntValue("LEDSLATE_TRAYTEST") == 1)
+            {
+                QTimer::singleShot(300, this, [this]()
+                {
+                    for(QAction* a : tray_menu->actions())
+                    {
+                        if(a->menu())
+                        {
+                            tray_menu->setActiveAction(a);
+                            a->menu()->popup(tray_menu->geometry().topRight());
+                            Diagnostics::Log(QString("Tray test: Profiles submenu open with %1 entr(ies)").arg(a->menu()->actions().size()));
+                        }
+                    }
+                });
+                QTimer::singleShot(900, this, [this]()
+                {
+                    tray_menu->hide();
+                    Diagnostics::Log("Tray test: menu closed");
+                });
+            }
         }
     });
     tray->show();

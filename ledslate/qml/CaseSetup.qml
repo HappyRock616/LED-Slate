@@ -81,6 +81,25 @@ QtObject {
         for (var i = 0; i < headers.length; i++) if (headers[i].key === key) return headers[i];
         return null;
     }
+    // Headers the saved setup uses that aren't detected (yet). The parts stay saved; at start-up
+    // the ASRock board shows up about 20 s after the GPU, so its parts wait, drawn grey.
+    function missingHeaders() {
+        var seen = {}, n = 0;
+        for (var i = 0; i < fixtures.length; i++) {
+            var z = fixtures[i].zone;
+            if (z && !seen[z] && header(z) === null) { seen[z] = true; n++; }
+        }
+        return n;
+    }
+    function waitingText() {
+        var n = missingHeaders();
+        if (n === 0) return "";
+        if (Backend.detecting)
+            return "Finding your devices… " + Backend.detectionPercent + "%. Your case setup is saved: parts on "
+                   + (n === 1 ? "a header that hasn't" : n + " headers that haven't") + " appeared yet are grey until their device is found.";
+        return (n === 1 ? "1 header" : n + " headers") + " in your case setup weren't found this time (device off, unplugged or not detected). "
+               + "Those parts are grey; your setup is kept and they light up again when the device is back.";
+    }
     function colorFor(key) { var h = header(key); return h ? h.color : "#808080"; }      // as drawn in the app
     function ledColorFor(key) { var h = header(key); return h ? h.led : "#808080"; }     // as sent to the LEDs
 
