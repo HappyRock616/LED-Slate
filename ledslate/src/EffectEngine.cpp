@@ -145,9 +145,21 @@ void EffectEngine::setFps(int f)
     emit changed();
 }
 
+static long long SteadyMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void EffectEngine::BuiltInModesDueIn(int ms)
+{
+    builtin_due_ms  = SteadyMs() + ms;
+    builtin_pending = true;
+}
+
 void EffectEngine::ParamsChanged()
 {
     hw_dirty = true;
+    BuiltInModesDueIn(BUILTIN_SETTLE_MS);
     if(held)
     {
         /*-------------------------------------------------*\
@@ -218,6 +230,7 @@ void EffectEngine::Resume()
     }
 
     hw_dirty = true;
+    BuiltInModesDueIn(0);
     running  = true;
     worker   = std::thread(&EffectEngine::Run, this);
 }
@@ -336,8 +349,12 @@ static bool IsRainbow(const std::vector<QColor>& pal)
 /*---------------------------------------------------------*\
 | Built-in modes for devices that can't follow PC effects,  |
 | and the one-time setup for devices that can               |
+|                                                           |
+| Two passes: devices that follow the PC effect (Direct)    |
+| right away, devices on built-in modes once the settings   |
+| have settled                                              |
 \*---------------------------------------------------------*/
-void EffectEngine::ApplyHardwareModes()
+void EffectEngine::ApplyHardwareModes(bool direct_devices, bool builtin_devices)
 {
     QString             fx;
     std::vector<QColor> pal;
@@ -350,8 +367,11 @@ void EffectEngine::ApplyHardwareModes()
     }
     if(identify_on)
     {
-        std::lock_guard<std::mutex> lock(devices_mutex);
-        ApplyIdentify(ident);
+        if(direct_devices)
+        {
+            std::lock_guard<std::mutex> lock(devices_mutex);
+            ApplyIdentify(ident);
+        }
         return;
     }
     const bool  on     = lights_on;
@@ -366,6 +386,10 @@ void EffectEngine::ApplyHardwareModes()
 
         if(pc && d.direct_mode >= 0)
         {
+            if(!direct_devices)
+            {
+                continue;
+            }
             /*---------------------------------------------*\
             | Always send the full mode switch once, even   |
             | if the device already reports Direct: some    |
@@ -392,6 +416,11 @@ void EffectEngine::ApplyHardwareModes()
             }
             int row = d.row;
             QMetaObject::invokeMethod(model, [this, row]() { model->SetFallbackMode(row, QString()); }, Qt::QueuedConnection);
+            continue;
+        }
+
+        if(!builtin_devices)
+        {
             continue;
         }
 
@@ -535,7 +564,11 @@ void EffectEngine::Run()
 
         if(hw_dirty.exchange(false))
         {
-            ApplyHardwareModes();
+            ApplyHardwareModes(true, false);
+        }
+        if(builtin_pending && SteadyMs() >= builtin_due_ms && builtin_pending.exchange(false))
+        {
+            ApplyHardwareModes(false, true);
         }
 
         QString             fx;
@@ -945,6 +978,7 @@ void EffectEngine::setColorOrder(const QVariantMap& swap_rg)
     }
     Diagnostics::Log(QString("Colour order: red/green swapped on %1 header(s)").arg(swap_rg.size()));
     hw_dirty = true;
+    BuiltInModesDueIn(0);
 }
 
 int EffectEngine::SwappedLedCount()
@@ -1067,6 +1101,7 @@ void EffectEngine::setIdentify(bool on, const QVariantMap& colors)
         Resume();
     }
     hw_dirty = true;
+    BuiltInModesDueIn(0);
 }
 
 void EffectEngine::ApplyIdentify(const QVariantMap& colors)

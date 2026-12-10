@@ -161,7 +161,8 @@ private:
     QVariantMap     layout_map;                          // guarded by devices_mutex
 
     void            Run();
-    void            ApplyHardwareModes();
+    void            ApplyHardwareModes(bool direct_devices, bool builtin_devices);
+    void            BuiltInModesDueIn(int ms);
     void            ApplyIdentify(const QVariantMap& colors);   // devices_mutex held
     std::atomic<bool>   identify_on     { false };
     QVariantMap         identify_map;                   // guarded by params_mutex
@@ -188,7 +189,17 @@ private:
     std::vector<Device> devices;
 
     std::atomic<bool>   running         { false };
-    std::atomic<bool>   hw_dirty        { true };
+    std::atomic<bool>   hw_dirty        { true };       // Direct devices / identify: next frame
+
+    /*-----------------------------------------------------*\
+    | Built-in modes wait until the settings stop changing: |
+    | a slider drag would otherwise re-send the mode on     |
+    | every tick, and some hardware (GPU lights) restarts   |
+    | its effect each time, so it flickers                  |
+    \*-----------------------------------------------------*/
+    static constexpr int    BUILTIN_SETTLE_MS = 300;
+    std::atomic<bool>       builtin_pending { true };
+    std::atomic<long long>  builtin_due_ms  { 0 };      // steady clock
     bool                held            = false;
     std::thread         worker;
 };

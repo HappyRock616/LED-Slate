@@ -27,6 +27,7 @@
 #include <QElapsedTimer>
 #include <QThread>
 #include <functional>
+#include <memory>
 #include <QMouseEvent>
 #include <QQuickItem>
 #include "DetectionManager.h"
@@ -190,9 +191,46 @@ void LedSlateApp::Start(bool minimized)
     }
 }
 
-/*---------------------------------------------------------*\n| Self-test: OpenRGB's debug controllers stand in for real  |
+/*---------------------------------------------------------*\
+| Self-test: OpenRGB's debug controllers stand in for real  |
 | hardware, so nothing on the PC changes                    |
 \*---------------------------------------------------------*/
+
+/*---------------------------------------------------------*\
+| OpenRGB's debug devices only have Direct. Real GPU lights |
+| also have built-in modes (Static, Marquee...), so the     |
+| debug GPU gets two, to test the built-in-mode path        |
+\*---------------------------------------------------------*/
+class SelfTestBuiltInModesDevice : public RGBController_Debug
+{
+public:
+    explicit SelfTestBuiltInModesDevice(json settings) : RGBController_Debug(false, settings)
+    {
+        mode stat;
+        stat.name       = "Static";
+        stat.value      = 1;
+        stat.flags      = MODE_FLAG_HAS_MODE_SPECIFIC_COLOR;
+        stat.colors_min = 1;
+        stat.colors_max = 1;
+        stat.color_mode = MODE_COLORS_MODE_SPECIFIC;
+        stat.colors.resize(1);
+        modes.push_back(stat);
+
+        mode marquee;
+        marquee.name       = "Marquee";
+        marquee.value      = 2;
+        marquee.flags      = MODE_FLAG_HAS_MODE_SPECIFIC_COLOR | MODE_FLAG_HAS_SPEED;
+        marquee.colors_min = 1;
+        marquee.colors_max = 1;
+        marquee.color_mode = MODE_COLORS_MODE_SPECIFIC;
+        marquee.colors.resize(1);
+        marquee.speed_min  = 0;
+        marquee.speed_max  = 100;
+        marquee.speed      = 50;
+        modes.push_back(marquee);
+    }
+};
+
 void LedSlateApp::AddSelfTestDevices()
 {
     const char* types[] = { "motherboard", "gpu", "argb", "dram", "keyboard" };
@@ -200,7 +238,8 @@ void LedSlateApp::AddSelfTestDevices()
     {
         json settings;
         settings["type"] = type;
-        DetectionManager::get()->RegisterRGBController(new RGBController_Debug(false, settings));
+        RGBController* c = QByteArray(type) == "gpu" ? new SelfTestBuiltInModesDevice(settings) : new RGBController_Debug(false, settings);
+        DetectionManager::get()->RegisterRGBController(c);
     }
 
     /*-----------------------------------------------------*\
@@ -883,24 +922,92 @@ void LedSlateApp::RunSelfTest()
                 {
                     qWarning("Self-test: %d mode switches during 6 s of PC effect for %d devices (expected at most %d): something re-applies modes every frame", pc_switches, devices, devices);
                 }
-                Diagnostics::Log("Self-test engine phase: devices' built-in modes for 3 s");
+                Diagnostics::Log("Self-test engine phase: devices' built-in modes, then a fast slider drag");
                 const int mid = fx->ModeApplyCount();
                 fx->setRunOnPc(false);
-                QTimer::singleShot(3000, this, [=]()
+                QTimer::singleShot(1500, this, [=]()
                 {
                     int hw_switches = fx->ModeApplyCount() - mid;
-                    if(hw_switches > devices)
+                    if(hw_switches < 1 || hw_switches > devices)
                     {
-                        qWarning("Self-test: %d mode switches for built-in modes on %d devices (expected at most %d)", hw_switches, devices, devices);
+                        qWarning("Self-test: %d mode switches for built-in modes on %d devices (expected 1 to %d)", hw_switches, devices, devices);
                     }
-                    int warnings = Diagnostics::WarningCount();
-                    Diagnostics::Log(QString("SELF-TEST %1: %2 warning(s), %3 device(s) shown, mode switches PC=%4 built-in=%5")
-                                         .arg(warnings == 0 ? "PASSED" : "FINISHED WITH WARNINGS")
-                                         .arg(warnings)
-                                         .arg(devices)
-                                         .arg(pc_switches)
-                                         .arg(hw_switches));
-                    QApplication::exit(warnings == 0 ? 0 : 2);
+
+                    /*-------------------------------------*\
+                    | Fast slider drag: 20 speed changes in |
+                    | 0.8 s. The debug GPU (the only device |
+                    | with built-in modes) must get its     |
+                    | mode once, after the drag, with the   |
+                    | final speed, not once per tick        |
+                    | (The window is hidden meanwhile: the  |
+                    | offscreen software renderer needs     |
+                    | ~0.4 s per repaint, which would turn  |
+                    | the drag into 20 separate changes)    |
+                    \*-------------------------------------*/
+                    if(window)
+                    {
+                        window->hide();
+                    }
+                    const int before_drag = fx->ModeApplyCount();
+                    auto      ticks       = std::make_shared<int>(0);
+                    auto      clock       = std::make_shared<QElapsedTimer>();
+                    auto      max_gap     = std::make_shared<qint64>(0);
+                    auto      last_tick   = std::make_shared<qint64>(0);
+                    QTimer*   drag        = new QTimer(this);
+                    drag->setInterval(40);
+                    clock->start();
+                    connect(drag, &QTimer::timeout, this, [=]()
+                    {
+                        const qint64 now = clock->elapsed();
+                        *max_gap   = std::max(*max_gap, now - *last_tick);
+                        *last_tick = now;
+                        (*ticks)++;
+                        fx->setSpeed(*ticks * 5);       // 5 .. 100
+                        if(*ticks < 20)
+                        {
+                            return;
+                        }
+                        drag->stop();
+                        drag->deleteLater();
+                        const qint64 drag_ms = clock->elapsed();
+                        Diagnostics::Log(QString("Self-test slider drag took %1 ms, longest gap between changes %2 ms").arg(drag_ms).arg(*max_gap));
+                        if(*max_gap >= 250)
+                        {
+                            qWarning("Self-test slider drag: the UI thread stalled %lld ms between changes, so the drag test can't tell a drag from separate changes", (long long)*max_gap);
+                        }
+                        QTimer::singleShot(1000, this, [=]()
+                        {
+                            const int drag_switches = fx->ModeApplyCount() - before_drag;
+                            int       gpu_speed     = -1;
+                            QString   gpu_mode;
+                            for(RGBController* c : ResourceManager::get()->GetRGBControllers())
+                            {
+                                if(c->GetName() == "Debug GPU" && c->GetActiveMode() >= 0)
+                                {
+                                    gpu_mode  = QString::fromStdString(c->GetModeName(c->GetActiveMode()));
+                                    gpu_speed = (int)c->GetModeSpeed(c->GetActiveMode());
+                                }
+                            }
+                            if(drag_switches != 1 || gpu_mode != "Marquee" || gpu_speed != 100)
+                            {
+                                qWarning("Self-test slider drag: %d mode send(s) for 20 speed changes (expected 1), GPU mode '%s' speed %d (expected 'Marquee' 100)",
+                                         drag_switches, qPrintable(gpu_mode), gpu_speed);
+                            }
+                            Diagnostics::Log(QString("Self-test slider drag: 20 speed changes in 0.8 s -> %1 built-in mode send(s), GPU '%2' at speed %3")
+                                                 .arg(drag_switches).arg(gpu_mode).arg(gpu_speed));
+
+                            int warnings = Diagnostics::WarningCount();
+                            Diagnostics::Log(QString("SELF-TEST %1: %2 warning(s), %3 device(s) shown, mode switches PC=%4 built-in=%5 drag=%6")
+                                                 .arg(warnings == 0 ? "PASSED" : "FINISHED WITH WARNINGS")
+                                                 .arg(warnings)
+                                                 .arg(devices)
+                                                 .arg(pc_switches)
+                                                 .arg(hw_switches)
+                                                 .arg(drag_switches));
+                            QApplication::exit(warnings == 0 ? 0 : 2);
+                        });
+                    });
+                    drag->start();
                 });
             });
             return;
