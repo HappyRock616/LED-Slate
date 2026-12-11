@@ -21,8 +21,11 @@ the OpenRGB device back end, with a new Qt Quick user interface on top (branch `
   The layout is saved, drawn live on the Lighting tab, and used as LED positions by the PC effects.
 - **Runs once:** a second launch only shows the running window. Closing the window keeps LED Slate in the tray.
 - **SDK server:** `--server` keeps OpenRGB's SDK server (port 6742) for apps that talk to OpenRGB.
+- **Own settings folder:** `%APPDATA%\LED Slate\LEDSlate.json` plus `profiles\`, not OpenRGB's folder. The first
+  start copies an existing `%APPDATA%\OpenRGB` (settings and profiles) and never changes it
+  (`ResourceManager.cpp`, `#ifdef LEDSLATE_UI`). OpenRGB doesn't need to be installed.
 
-The UI is a single include (`ledslate/ledslate.pri`) plus small `#ifdef LEDSLATE_UI` hooks in `startup/`, so upstream
+The UI is a single include (`ledslate/ledslate.pri`) plus small `#ifdef LEDSLATE_UI` hooks in `startup/` and `ResourceManager.cpp`, so upstream
 OpenRGB merges stay small.
 
 ## Build and test (Windows)
@@ -32,7 +35,7 @@ Needs MSVC 2022 Build Tools, Qt 6.8.3 (msvc2022_64) and jom. Set their paths in 
 | Script | What it does |
 | --- | --- |
 | `ledslate\scripts\build-ledslate.bat` | qmake + jom + windeployqt, then a dependency check (fails on any missing DLL) |
-| `ledslate\scripts\selftest.ps1` | Runs the app invisibly with OpenRGB's fake debug devices: calendar, identify colours, drag and drop, case layout, effect engine. Saves screenshots. Exit code 0 means it passed |
+| `ledslate\scripts\selftest.ps1` | Runs the app invisibly with OpenRGB's fake debug devices: calendar, identify colours, drag and drop, case layout, effect engine, a fast slider drag, and the first-start copy of OpenRGB settings (in a sandbox `%APPDATA%`). Saves screenshots. Exit code 0 means it passed |
 | `ledslate\scripts\run-ledslate.ps1` | Runs the build on real hardware and prints the log |
 | `ledslate\scripts\install-ledslate.ps1` | Copies the build to `dist\LEDSlate`, adds Startup and desktop shortcuts, and starts it |
 | `ledslate\scripts\handover-from-openrgb.ps1` | Stops OpenRGB starting at login (`-Undo` reverses it) |

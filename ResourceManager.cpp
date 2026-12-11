@@ -30,6 +30,12 @@
 #include "NetworkServer.h"
 #include "filesystem.h"
 
+#ifdef LEDSLATE_UI
+static const char* SETTINGS_FILE_NAME = "LEDSlate.json";
+#else
+static const char* SETTINGS_FILE_NAME = "OpenRGB.json";
+#endif
+
 /*---------------------------------------------------------*\
 | Put these last to avoid some include order issues         |
 \*---------------------------------------------------------*/
@@ -227,7 +233,7 @@ ResourceManager::ResourceManager()
     \*-----------------------------------------------------*/
     settings_manager            = new SettingsManager();
 
-    settings_manager->LoadSettings(GetConfigurationDirectory() / "OpenRGB.json");
+    settings_manager->LoadSettings(GetConfigurationDirectory() / SETTINGS_FILE_NAME);
 
     /*-----------------------------------------------------*\
     | Create Detection settings schema                      |
@@ -598,7 +604,7 @@ SettingsManager* ResourceManager::GetSettingsManager()
 void ResourceManager::SetConfigurationDirectory(const filesystem::path &directory)
 {
     config_dir = directory;
-    settings_manager->LoadSettings(directory / "OpenRGB.json");
+    settings_manager->LoadSettings(directory / SETTINGS_FILE_NAME);
     LogManager::get()->Configure(settings_manager->GetSettings("LogManager"), GetConfigurationDirectory());
     SaveDefaultServerSettings(settings_manager);
     profile_manager->SetConfigurationDirectory(directory);
@@ -1106,6 +1112,63 @@ void ResourceManager::SignalResourceManagerUpdate(unsigned int update_reason)
     LOG_TRACE("[%s] ResourceManager update signalled: %d", RESOURCEMANAGER, update_reason);
 }
 
+#ifdef LEDSLATE_UI
+/*---------------------------------------------------------*\
+| First start of a LED Slate that has its own settings      |
+| folder: copy the settings and profiles an earlier version |
+| (or OpenRGB) left in the OpenRGB folder. Only copies,     |
+| never moves or changes the OpenRGB folder. The settings   |
+| file goes last, under a temporary name first, so a copy   |
+| that was cut short is simply done again next start        |
+\*---------------------------------------------------------*/
+static std::string ledslate_settings_note;
+
+const std::string& LedSlateSettingsNote()
+{
+    return ledslate_settings_note;
+}
+
+static void LedSlateCopyOpenRGBSettings(const filesystem::path& from, const filesystem::path& to)
+{
+    std::error_code ec;
+    const filesystem::path settings = to / SETTINGS_FILE_NAME;
+    if(filesystem::exists(settings, ec))
+    {
+        ledslate_settings_note = "own settings file";
+        return;
+    }
+    const filesystem::path old_settings = from / "OpenRGB.json";
+    if(!filesystem::exists(old_settings, ec))
+    {
+        ledslate_settings_note = "new settings (no OpenRGB settings to copy)";
+        return;
+    }
+
+    int profiles = 0;
+    if(filesystem::is_directory(from / "profiles", ec))
+    {
+        filesystem::create_directories(to / "profiles", ec);
+        for(const filesystem::directory_entry& e : filesystem::directory_iterator(from / "profiles", ec))
+        {
+            std::error_code fec;
+            if(e.is_regular_file(fec) && filesystem::copy_file(e.path(), to / "profiles" / e.path().filename(), filesystem::copy_options::skip_existing, fec))
+            {
+                profiles++;
+            }
+        }
+    }
+
+    const filesystem::path partial = to / (std::string(SETTINGS_FILE_NAME) + ".copying");
+    filesystem::copy_file(old_settings, partial, filesystem::copy_options::overwrite_existing, ec);
+    if(!ec)
+    {
+        filesystem::rename(partial, settings, ec);
+    }
+    ledslate_settings_note = ec ? "copying the OpenRGB settings failed: " + ec.message()
+                                : "copied the OpenRGB settings and " + std::to_string(profiles) + " profile(s); the OpenRGB folder is unchanged";
+}
+#endif
+
 void ResourceManager::SetupConfigurationDirectory()
 {
     config_dir.clear();
@@ -1134,6 +1197,25 @@ void ResourceManager::SetupConfigurationDirectory()
 #endif
 
 
+#ifdef LEDSLATE_UI
+    /*-----------------------------------------------------*\
+    | LED Slate keeps its own settings folder, so it never  |
+    | shares a file with an installed OpenRGB and doesn't   |
+    | lose anything if OpenRGB is uninstalled               |
+    \*-----------------------------------------------------*/
+    if(config_dir != "")
+    {
+        filesystem::path openrgb_dir = config_dir / "OpenRGB";
+        config_dir.append("LED Slate");
+        filesystem::create_directories(config_dir);
+        LedSlateCopyOpenRGBSettings(openrgb_dir, config_dir);
+    }
+    else
+    {
+        config_dir = "./";
+    }
+#else
+
     /*-----------------------------------------------------*\
     | If a configuration directory was found, append OpenRGB|
     \*-----------------------------------------------------*/
@@ -1151,6 +1233,7 @@ void ResourceManager::SetupConfigurationDirectory()
     {
         config_dir = "./";
     }
+#endif
 }
 
 bool ResourceManager::AttemptLocalConnection()

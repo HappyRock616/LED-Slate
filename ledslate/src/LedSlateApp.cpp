@@ -36,6 +36,8 @@
 #include "RGBController_Debug.h"
 #include "ASRockPolychromeUSBController.h"
 
+const std::string& LedSlateSettingsNote();     // ResourceManager.cpp: what the first start did with the OpenRGB settings
+
 /*---------------------------------------------------------*\
 | Self-test: the ASRock Polychrome USB Direct frame for a   |
 | board laid out like an X570S PG Riptide (2 RGB headers,   |
@@ -150,6 +152,20 @@ void LedSlateApp::Start(bool minimized)
 
     backend->Start();
     Diagnostics::Log("Backend started");
+    {
+        /*-------------------------------------------------*\
+        | Where the settings live, with %APPDATA% kept as a |
+        | name so the log never shows the user's folder     |
+        \*-------------------------------------------------*/
+        QString dir     = QString::fromStdWString(ResourceManager::get()->GetConfigurationDirectory().wstring());
+        QString appdata = QDir::fromNativeSeparators(qEnvironmentVariable("APPDATA"));
+        dir = QDir::fromNativeSeparators(dir);
+        if(!appdata.isEmpty() && dir.startsWith(appdata, Qt::CaseInsensitive))
+        {
+            dir = "%APPDATA%" + dir.mid(appdata.size());
+        }
+        Diagnostics::Log(QString("Settings folder: %1 (%2)").arg(QDir::toNativeSeparators(dir), QString::fromStdString(LedSlateSettingsNote())));
+    }
 
     if(selftest)
     {

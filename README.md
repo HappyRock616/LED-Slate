@@ -85,7 +85,11 @@ There's no installer yet. Build it from source:
    shortcuts, and starts it.
 
 If OpenRGB already starts with Windows, `ledslate\scripts\handover-from-openrgb.ps1` hands that over to LED Slate
-(`-Undo` reverses it). LED Slate uses OpenRGB's settings folder, so your device settings carry over.
+(`-Undo` reverses it).
+
+LED Slate is self-contained: it doesn't need OpenRGB installed and keeps its own settings and profiles in
+`%APPDATA%\LED Slate`. On its first start it copies any settings and profiles from OpenRGB's folder
+(`%APPDATA%\OpenRGB`), so your device settings carry over, and leaves that folder as it was.
 
 Developer notes, the self-test and the tray stress test are in [ledslate/README.md](ledslate/README.md).
 

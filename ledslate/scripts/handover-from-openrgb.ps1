@@ -19,7 +19,7 @@ $saved   = Join-Path $backups 'OpenRGB.lnk'
 $stamp   = Get-Date -Format 'yyyyMMdd_HHmmss'
 
 if (Get-Process OpenRGB, LEDSlate -ErrorAction SilentlyContinue) {
-    throw "Close OpenRGB and LED Slate first: both rewrite OpenRGB.json when they exit."
+    throw "Close OpenRGB and LED Slate first (OpenRGB rewrites OpenRGB.json when it exits)."
 }
 New-Item -ItemType Directory -Force -Path $backups | Out-Null
 
