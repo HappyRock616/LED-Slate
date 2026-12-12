@@ -25,6 +25,7 @@ class Backend : public QObject
     Q_PROPERTY(QString       activeProfile    READ activeProfile    NOTIFY profilesChanged)
     Q_PROPERTY(bool          detecting        READ detecting        NOTIFY detectionChanged)
     Q_PROPERTY(int           detectionPercent READ detectionPercent NOTIFY detectionChanged)
+    Q_PROPERTY(QStringList   hardwareSetups   READ hardwareSetups   NOTIFY hardwareSetupsChanged)
     Q_PROPERTY(QString       backendVersion   READ backendVersion   CONSTANT)
     Q_PROPERTY(QString       appVersion       READ appVersion       CONSTANT)
 
@@ -50,8 +51,24 @@ public:
     Q_INVOKABLE bool    replaceProfile(const QString& name);          // old version to the Recycle Bin
 
     /*-----------------------------------------------------*\
-    | LED Slate preferences, kept in OpenRGB's own settings |
-    | file under the "LEDSlate" key (no new files)          |
+    | Hardware setups: the case setup (outline, parts,      |
+    | header wiring, LED counts, colour order) saved under  |
+    | a name in hardware\, or exported to / imported from a |
+    | file to carry it to another PC. A replaced or deleted |
+    | setup goes to the Recycle Bin                         |
+    \*-----------------------------------------------------*/
+    QStringList             hardwareSetups() const;
+    Q_INVOKABLE bool        saveHardwareSetup(const QString& name, const QVariantMap& setup);
+    Q_INVOKABLE QVariantMap readHardwareSetup(const QString& name) const;
+    Q_INVOKABLE bool        deleteHardwareSetup(const QString& name);
+    Q_INVOKABLE QString     exportHardwareSetup(const QString& name, const QVariantMap& setup);    // asks for a file; "" if cancelled
+    Q_INVOKABLE QVariantMap importHardwareSetup();                                                 // asks for a file; empty if cancelled
+    Q_INVOKABLE bool        exportHardwareSetupTo(const QString& path, const QString& name, const QVariantMap& setup);
+    Q_INVOKABLE QVariantMap importHardwareSetupFrom(const QString& path) const;                     // { name, setup } or { error }
+
+    /*-----------------------------------------------------*\
+    | LED Slate preferences, kept in its own settings file  |
+    | under the "LEDSlate" key                              |
     \*-----------------------------------------------------*/
     Q_INVOKABLE QVariant setting(const QString& key, const QVariant& fallback = QVariant()) const;
     Q_INVOKABLE void     setSetting(const QString& key, const QVariant& value);
@@ -61,6 +78,7 @@ public:
 signals:
     void                profilesChanged();
     void                detectionChanged();
+    void                hardwareSetupsChanged();
 
 private slots:
     void                OnDetectionStarted();

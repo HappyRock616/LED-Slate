@@ -23,6 +23,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QDateTime>
+#include <QFileDialog>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QSaveFile>
+#include <QStandardPaths>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -213,6 +220,21 @@ static bool SendToRecycleBin(const QString& path)
     {
         return true;
     }
+
+    /*-----------------------------------------------------*\
+    | The self-test replaces and deletes files every run:   |
+    | they go to a folder in its throwaway config instead   |
+    | of filling the user's Recycle Bin                     |
+    \*-----------------------------------------------------*/
+    if(qEnvironmentVariableIntValue("LEDSLATE_SELFTEST") == 1)
+    {
+        QString bin = QString::fromStdWString((ResourceManager::get()->GetConfigurationDirectory() / "selftest-recycled").wstring());
+        QDir().mkpath(bin);
+        QString to = bin + "/" + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz_") + QFileInfo(path).fileName();
+        bool moved = QFile::rename(path, to);
+        Diagnostics::Log(QString("Self-test: file %1 the self-test recycle folder: %2").arg(moved ? "moved to" : "could NOT be moved to", QFileInfo(path).fileName()));
+        return moved;
+    }
 #ifdef _WIN32
     std::wstring from = QDir::toNativeSeparators(path).toStdWString();
     from.push_back(L'\0');                                  // SHFileOperation wants a double-null list
@@ -224,7 +246,7 @@ static bool SendToRecycleBin(const QString& path)
 #else
     bool ok = QFile::moveToTrash(path);
 #endif
-    Diagnostics::Log(QString("Profile file %1 Recycle Bin: %2").arg(ok ? "sent to" : "could NOT be sent to", QDir::toNativeSeparators(path)));
+    Diagnostics::Log(QString("File %1 Recycle Bin: %2").arg(ok ? "sent to" : "could NOT be sent to", QDir::toNativeSeparators(path)));
     return ok;
 }
 
@@ -468,4 +490,161 @@ void Backend::setSetting(const QString& key, const QVariant& value)
     all[key.toStdString()] = ToJson(value);
     sm->SetSettings(SETTINGS_KEY, all);
     sm->SaveSettings();
+}
+
+/*---------------------------------------------------------*\
+| Hardware setups                                           |
+|                                                           |
+|   File: { format, version, name, saved, caseSetup }.      |
+|   caseSetup is the Devices tab's setup as CaseSetup.qml  |
+|   keeps it. Header keys are "<device>|<location>/<zone>"; |
+|   on another PC the location differs, so CaseSetup.qml    |
+|   matches them again by device name and zone number       |
+\*---------------------------------------------------------*/
+static const char* HW_FORMAT  = "LED Slate hardware setup";
+static const int   HW_VERSION = 1;
+
+static QString HardwareDir()
+{
+    return QString::fromStdWString((ResourceManager::get()->GetConfigurationDirectory() / "hardware").wstring());
+}
+
+static QString HardwarePath(const QString& name)
+{
+    return HardwareDir() + "/" + QString::fromStdString(StringUtils::make_filename(name.trimmed().toStdString())) + ".json";
+}
+
+static bool WriteHardwareFile(const QString& path, const QString& name, const QVariantMap& setup)
+{
+    QJsonObject o;
+    o["format"]    = HW_FORMAT;
+    o["version"]   = HW_VERSION;
+    o["name"]      = name.trimmed();
+    o["saved"]     = QDateTime::currentDateTime().toString(Qt::ISODate);
+    o["caseSetup"] = QJsonObject::fromVariantMap(setup);
+
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile f(path);                                      // written in full or not at all
+    if(!f.open(QIODevice::WriteOnly))
+    {
+        return false;
+    }
+    f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
+    return f.commit();
+}
+
+static QVariantMap ReadHardwareFile(const QString& path)
+{
+    QFile f(path);
+    if(!f.open(QIODevice::ReadOnly))
+    {
+        return { { "error", "The file can't be opened." } };
+    }
+    QJsonParseError err;
+    QJsonDocument   d = QJsonDocument::fromJson(f.readAll(), &err);
+    if(err.error != QJsonParseError::NoError || !d.isObject())
+    {
+        return { { "error", "This isn't a LED Slate hardware setup file." } };
+    }
+    QJsonObject o     = d.object();
+    QJsonObject setup = o.value("caseSetup").toObject();
+    if(o.value("format").toString() != HW_FORMAT || !setup.value("fixtures").isArray())
+    {
+        return { { "error", "This isn't a LED Slate hardware setup file." } };
+    }
+    if(o.value("version").toInt() > HW_VERSION)
+    {
+        return { { "error", "This file was saved by a newer LED Slate." } };
+    }
+    QString name = o.value("name").toString().trimmed();
+    if(name.isEmpty())
+    {
+        name = QFileInfo(path).completeBaseName();
+    }
+    return { { "name", name }, { "saved", o.value("saved").toString() }, { "setup", setup.toVariantMap() } };
+}
+
+QStringList Backend::hardwareSetups() const
+{
+    QStringList names;
+    for(const QFileInfo& fi : QDir(HardwareDir()).entryInfoList({ "*.json" }, QDir::Files))
+    {
+        QVariantMap m = ReadHardwareFile(fi.absoluteFilePath());
+        if(!m.contains("error"))
+        {
+            names << m.value("name").toString();
+        }
+    }
+    names.sort(Qt::CaseInsensitive);
+    return names;
+}
+
+bool Backend::saveHardwareSetup(const QString& name, const QVariantMap& setup)
+{
+    if(name.trimmed().isEmpty() || !setup.value("fixtures").canConvert<QVariantList>())
+    {
+        return false;
+    }
+    const QString path = HardwarePath(name);
+    if(!SendToRecycleBin(path))                             // an older setup with this name: recoverable
+    {
+        return false;
+    }
+    bool ok = WriteHardwareFile(path, name, setup);
+    Diagnostics::Log(QString("Hardware setup '%1' %2 (%3 part(s))").arg(name.trimmed(), ok ? "saved" : "could NOT be saved").arg(setup.value("fixtures").toList().size()));
+    emit hardwareSetupsChanged();
+    return ok;
+}
+
+QVariantMap Backend::readHardwareSetup(const QString& name) const
+{
+    return ReadHardwareFile(HardwarePath(name));
+}
+
+bool Backend::deleteHardwareSetup(const QString& name)
+{
+    bool ok = SendToRecycleBin(HardwarePath(name));
+    emit hardwareSetupsChanged();
+    return ok;
+}
+
+bool Backend::exportHardwareSetupTo(const QString& path, const QString& name, const QVariantMap& setup)
+{
+    if(path.isEmpty() || !SendToRecycleBin(path))           // the file the user chose to replace: recoverable
+    {
+        return false;
+    }
+    bool ok = WriteHardwareFile(path, name, setup);
+    Diagnostics::Log(QString("Hardware setup '%1' %2 %3").arg(name.trimmed(), ok ? "exported to" : "could NOT be exported to", QDir::toNativeSeparators(path)));
+    return ok;
+}
+
+QVariantMap Backend::importHardwareSetupFrom(const QString& path) const
+{
+    QVariantMap m = ReadHardwareFile(path);
+    Diagnostics::Log(QString("Hardware setup import from %1: %2").arg(QDir::toNativeSeparators(path), m.contains("error") ? m.value("error").toString() : "'" + m.value("name").toString() + "'"));
+    return m;
+}
+
+QString Backend::exportHardwareSetup(const QString& name, const QVariantMap& setup)
+{
+    const QString start = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/"
+                        + QString::fromStdString(StringUtils::make_filename(name.trimmed().toStdString())) + ".json";
+    const QString path  = QFileDialog::getSaveFileName(nullptr, "Export hardware setup", start, "LED Slate hardware setup (*.json)");
+    if(path.isEmpty())
+    {
+        return QString();
+    }
+    return exportHardwareSetupTo(path, name, setup) ? path : QString();
+}
+
+QVariantMap Backend::importHardwareSetup()
+{
+    const QString path = QFileDialog::getOpenFileName(nullptr, "Import hardware setup", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+                                                      "LED Slate hardware setup (*.json)");
+    if(path.isEmpty())
+    {
+        return QVariantMap();
+    }
+    return importHardwareSetupFrom(path);
 }

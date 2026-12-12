@@ -75,7 +75,113 @@ QtObject {
         }
         headers = out;
         revision++;
+        var moved = findMoved();
+        if (moved.n > 0) {
+            remapKeys(moved.map);                       // saves and pushes the layout
+        }
         if (identifying) sendIdentify();
+    }
+
+    // ------------------------------------------------------------ headers that moved
+    // A header key is "<device name>|<location>/<zone number>". The location changes on another
+    // PC (an imported setup) or when a USB device goes to another port. A saved header that isn't
+    // found is matched again to a found header of the same device name and zone number, but only
+    // when exactly one fits and no part uses it yet, so two identical devices never get mixed up.
+    function devName(key) { var i = key.indexOf("|"); return i < 0 ? key : key.substring(0, i) }
+    function zoneNum(key) { var i = key.lastIndexOf("/"); return i < 0 ? "" : key.substring(i + 1) }
+    function findMoved() {
+        var used = {}, missing = [];
+        for (var i = 0; i < fixtures.length; i++) {
+            var z = fixtures[i].zone;
+            if (!z || used[z]) continue;
+            used[z] = true;
+            if (header(z) === null) missing.push(z);
+        }
+        var map = {}, taken = {}, n = 0;
+        for (var m = 0; m < missing.length; m++) {
+            var old = missing[m];
+            var hits = headers.filter(function (h) { return !used[h.key] && devName(h.key) === devName(old) && zoneNum(h.key) === zoneNum(old) });
+            if (hits.length !== 1) continue;
+            var to = hits[0].key;
+            if (taken[to]) { delete map[taken[to]]; n--; continue; }   // two old headers want one: leave both
+            taken[to] = old;
+            map[old] = to;
+            n++;
+        }
+        return { map: map, n: n };
+    }
+    function remapKeys(map) {
+        var list = JSON.parse(JSON.stringify(fixtures));
+        for (var i = 0; i < list.length; i++) if (list[i].zone && map[list[i].zone]) list[i].zone = map[list[i].zone];
+        var sw = {}, hc = {};
+        for (var a in swapRG)    sw[map[a] ? map[a] : a] = swapRG[a];
+        for (var b in headerCfg) hc[map[b] ? map[b] : b] = headerCfg[b];
+        fixtures = list; swapRG = sw; headerCfg = hc;
+        pushColorOrder();
+        changed();
+    }
+
+    // ------------------------------------------------------------ hardware setups
+    // Saved by name (Backend.hardwareSetups), exported to a file and imported on another PC.
+    // Loading or importing first keeps the current setup as "Previous setup", so one more load
+    // of "Previous setup" undoes it.
+    readonly property string previousName: "Previous setup"
+    function snapshot() {
+        return { outline: outline, fixtures: JSON.parse(JSON.stringify(fixtures)), nextId: nextId,
+                 swapRG: JSON.parse(JSON.stringify(swapRG)), headerCfg: JSON.parse(JSON.stringify(headerCfg)) };
+    }
+    function applySetup(s) {
+        outline   = s.outline ? s.outline : "dual";
+        fixtures  = s.fixtures ? JSON.parse(JSON.stringify(s.fixtures)) : [];
+        nextId    = s.nextId ? s.nextId : fixtures.length + 1;
+        swapRG    = s.swapRG ? JSON.parse(JSON.stringify(s.swapRG)) : ({});
+        headerCfg = s.headerCfg ? JSON.parse(JSON.stringify(s.headerCfg)) : ({});
+        refreshHeaders();                               // matches moved headers
+        pushColorOrder();
+        changed();
+    }
+    function keepPrevious() {                           // a message, "" if the case was empty
+        if (fixtures.length === 0) return "";
+        return Backend.saveHardwareSetup(previousName, snapshot()) ? " The setup you had is kept as \"" + previousName + "\"." : "";
+    }
+    function summary(name) {
+        var parts = fixtures.length, wired = assignedCount(), waiting = missingHeaders();
+        return "\"" + name + "\": " + parts + (parts === 1 ? " part, " : " parts, ") + wired + " on a header"
+             + (waiting > 0 ? ", " + waiting + (waiting === 1 ? " header" : " headers") + " not found on this PC" : "") + ".";
+    }
+    // Each returns a message for the user
+    function saveSetupAs(name) {
+        name = name.trim();
+        if (name === "") return "Type a name first.";
+        if (name === previousName) return "That name is kept for the automatic copy. Pick another.";
+        if (fixtures.length === 0) return "The case is empty: add some parts first.";
+        return Backend.saveHardwareSetup(name, snapshot()) ? "Saved \"" + name + "\"." : "Couldn't save \"" + name + "\".";
+    }
+    function loadSetup(name) {
+        var m = Backend.readHardwareSetup(name);
+        if (m.error) return m.error;
+        var kept = keepPrevious();
+        applySetup(m.setup);
+        return "Loaded " + summary(name) + (name !== previousName ? kept : "");
+    }
+    function importSetup(m) {
+        if (!m || (!m.error && !m.setup)) return "";    // cancelled
+        if (m.error) return m.error;
+        var kept = keepPrevious();
+        applySetup(m.setup);
+        Backend.saveHardwareSetup(m.name === previousName ? m.name + " (imported)" : m.name, m.setup);
+        return "Imported " + summary(m.name) + kept;
+    }
+    function exportSetup(name) {
+        var m = Backend.readHardwareSetup(name);
+        if (m.error) return m.error;
+        var path = Backend.exportHardwareSetup(name, m.setup);
+        return path === "" ? "" : "Exported \"" + name + "\" to " + path;
+    }
+    function exportCurrent() {
+        if (fixtures.length === 0) return "The case is empty: add some parts first.";
+        var path = Backend.exportHardwareSetup("My PC", snapshot());
+        return path === "" ? "" : "Exported this setup to " + path;
     }
     function header(key) {
         for (var i = 0; i < headers.length; i++) if (headers[i].key === key) return headers[i];

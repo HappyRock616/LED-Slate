@@ -151,6 +151,7 @@ Item {
                     onPicked: (v) => screen.view = v
                 }
                 Item { Layout.fillWidth: true }
+                GhostButton { objectName: "hardwareSetupsButton"; text: "Hardware setups"; onClicked: hwDialog.open() }
                 PrimaryButton { text: "Rescan"; onClicked: Backend.rescan() }
             }
         }
@@ -654,6 +655,94 @@ Item {
                 Item { Layout.fillWidth: true }
                 GhostButton { text: "Cancel"; onClicked: clearConfirm.close() }
                 PrimaryButton { text: "Clear"; onClicked: { CaseSetup.clearAll(); canvas.selectedId = -1; clearConfirm.close() } }
+            }
+        }
+    }
+
+    // ============================================================ hardware setups
+    Popup {
+        id: hwDialog
+        objectName: "hardwareSetupsDialog"
+        property string message: ""
+        property string deleting: ""
+        onOpened: { message = ""; deleting = ""; hwName.text = "" }
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        padding: 18
+        width: 520
+        background: Rectangle { color: Theme.panel; radius: 14; border.width: 1; border.color: Theme.line }
+        function say(m) { if (m !== "") message = m; canvas.selectedId = -1 }
+        ColumnLayout {
+            width: parent.width
+            spacing: 12
+            Text { text: "Hardware setups"; color: Theme.tx; font.family: Theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
+            Text {
+                text: "A hardware setup is this case drawing: outline, parts, which header lights each part, LED counts and colour order. "
+                      + "Save it under a name, switch between setups, or export it to a file and import it on another PC. "
+                      + "Headers are matched to that PC's devices by name."
+                color: Theme.tx2; font.family: Theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                TextField {
+                    id: hwName
+                    objectName: "hardwareSetupName"
+                    Layout.fillWidth: true
+                    placeholderText: "Name for this setup"
+                    color: Theme.tx; font.family: Theme.font; font.pixelSize: 13
+                    background: Rectangle { radius: 8; color: Theme.panel2; border.width: 1; border.color: Theme.line }
+                    onAccepted: hwDialog.say(CaseSetup.saveSetupAs(text))
+                }
+                PrimaryButton { text: "Save"; onClicked: hwDialog.say(CaseSetup.saveSetupAs(hwName.text)) }
+            }
+            Text {
+                visible: Backend.hardwareSetups.length === 0
+                text: "No saved setups yet."
+                color: Theme.tx2; font.family: Theme.font; font.pixelSize: 12
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: Backend.hardwareSetups
+                    Rectangle {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        implicitHeight: 44
+                        radius: 10; color: Theme.panel2; border.width: 1; border.color: Theme.line
+                        RowLayout {
+                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 6; spacing: 6
+                            Text {
+                                text: modelData; color: Theme.tx; font.family: Theme.font; font.pixelSize: 13
+                                elide: Text.ElideRight; Layout.fillWidth: true
+                            }
+                            GhostButton { visible: hwDialog.deleting !== modelData; text: "Load"; onClicked: hwDialog.say(CaseSetup.loadSetup(modelData)) }
+                            GhostButton { visible: hwDialog.deleting !== modelData; text: "Export…"; onClicked: hwDialog.say(CaseSetup.exportSetup(modelData)) }
+                            GhostButton { visible: hwDialog.deleting !== modelData; text: "Delete"; textColor: Theme.bad; onClicked: hwDialog.deleting = modelData }
+                            Text { visible: hwDialog.deleting === modelData; text: "To the Recycle Bin?"; color: Theme.tx2; font.family: Theme.font; font.pixelSize: 12 }
+                            GhostButton { visible: hwDialog.deleting === modelData; text: "Cancel"; onClicked: hwDialog.deleting = "" }
+                            GhostButton {
+                                visible: hwDialog.deleting === modelData; text: "Delete"; textColor: Theme.bad
+                                onClicked: {
+                                    hwDialog.message = Backend.deleteHardwareSetup(modelData) ? "\"" + modelData + "\" went to the Recycle Bin." : "Couldn't delete \"" + modelData + "\".";
+                                    hwDialog.deleting = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Text {
+                visible: hwDialog.message !== ""
+                text: hwDialog.message
+                color: Theme.tx; font.family: Theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                GhostButton { text: "Import…"; onClicked: hwDialog.say(CaseSetup.importSetup(Backend.importHardwareSetup())) }
+                GhostButton { text: "Export this setup…"; onClicked: hwDialog.say(CaseSetup.exportCurrent()) }
+                Item { Layout.fillWidth: true }
+                PrimaryButton { text: "Close"; onClicked: hwDialog.close() }
             }
         }
     }

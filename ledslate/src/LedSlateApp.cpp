@@ -28,6 +28,8 @@
 #include <QThread>
 #include <functional>
 #include <memory>
+#include <QFile>
+#include <QJSValue>
 #include <QMouseEvent>
 #include <QQuickItem>
 #include "DetectionManager.h"
@@ -436,6 +438,104 @@ void LedSlateApp::RunSelfTest()
                                  .arg(missing).arg(parts_gone).arg(parts_before).arg(missing_back).arg(assigned_back).arg(QDir::toNativeSeparators(shot)));
         }
     }
+    /*-----------------------------------------------------*\
+    | Hardware setups: save by name, export, clear the     |
+    | case, import a copy "from another PC" (the board at  |
+    | another location), load by name ("Previous setup"    |
+    | keeps what was there), a bad file, delete            |
+    \*-----------------------------------------------------*/
+    if(setup)
+    {
+        auto to_var = [](const QVariant& v)
+        {
+            return v.userType() == qMetaTypeId<QJSValue>() ? v.value<QJSValue>().toVariant() : v;
+        };
+        auto call = [setup, to_var](const char* fn, const QVariant& arg = QVariant())
+        {
+            QVariant v;
+            if(arg.isValid())
+            {
+                QMetaObject::invokeMethod(setup, fn, Q_RETURN_ARG(QVariant, v), Q_ARG(QVariant, arg));
+            }
+            else
+            {
+                QMetaObject::invokeMethod(setup, fn, Q_RETURN_ARG(QVariant, v));
+            }
+            return to_var(v);
+        };
+        QStringList problems;
+        const QString name      = "Self-test case";
+        const int     assigned0 = call("assignedCount").toInt();
+        call("saveSetupAs", name);
+        if(!backend->hardwareSetups().contains(name))           problems << "not listed after Save";
+
+        const QString exported = shots + "/hardware-setup-export.json";
+        const QString other    = shots + "/hardware-setup-other-pc.json";
+        if(!backend->exportHardwareSetupTo(exported, name, call("snapshot").toMap())) problems << "export failed";
+        QFile in(exported);
+        QByteArray text = in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
+        in.close();
+        const int moved_keys = text.count("Debug ASRock-style Board|selftest/");
+        text.replace("Debug ASRock-style Board|selftest/", "Debug ASRock-style Board|other-pc-port/");
+        QFile out(other);
+        if(moved_keys == 0 || !out.open(QIODevice::WriteOnly) || out.write(text) != text.size()) problems << "couldn't make the other-PC copy";
+        out.close();
+
+        call("clearAll");
+        const int assigned_cleared = call("assignedCount").toInt();
+        QVariant imported = call("importSetup", backend->importHardwareSetupFrom(other));
+        if(imported.toString().contains("Previous setup"))     problems << "import into an empty case claims a Previous setup";
+        const int assigned_imported = call("assignedCount").toInt();
+        const int missing_imported  = call("missingHeaders").toInt();
+        QString   board_key;
+        for(const QVariant& f : backend->setting("caseSetup").toMap().value("fixtures").toList())
+        {
+            if(f.toMap().value("zone").toString().startsWith("Debug ASRock-style Board|"))
+            {
+                board_key = f.toMap().value("zone").toString();
+            }
+        }
+        if(assigned_cleared != 0 || assigned_imported != assigned0 || missing_imported != 0 || !board_key.contains("|selftest/"))
+        {
+            problems << QString("import: %1 -> %2 -> %3 parts on headers, %4 missing, board header '%5'")
+                            .arg(assigned0).arg(assigned_cleared).arg(assigned_imported).arg(missing_imported).arg(board_key);
+        }
+
+        call("loadSetup", name);
+        if(call("assignedCount").toInt() != assigned0)           problems << "load by name lost parts";
+        if(!backend->hardwareSetups().contains("Previous setup")) problems << "no Previous setup after load";
+        if(!backend->importHardwareSetupFrom(shots + "/00b_devices-board-not-found-yet.png").contains("error")) problems << "a PNG was accepted";
+
+        window->setProperty("screen", "devices");
+        QCoreApplication::processEvents();
+        QObject* dialog = window->findChild<QObject*>("hardwareSetupsDialog");
+        QString  shot   = shots + "/00c_devices-hardware-setups.png";
+        if(dialog)
+        {
+            QMetaObject::invokeMethod(dialog, "open");
+            QCoreApplication::processEvents();
+            QThread::msleep(250);
+            QCoreApplication::processEvents();
+            window->grabWindow().save(shot);
+            QMetaObject::invokeMethod(dialog, "close");
+            QCoreApplication::processEvents();
+        }
+        else
+        {
+            problems << "dialog not found";
+        }
+
+        backend->deleteHardwareSetup("Previous setup");
+        if(backend->hardwareSetups().contains("Previous setup")) problems << "delete didn't remove it";
+
+        if(!problems.isEmpty())
+        {
+            qWarning("Self-test hardware setups: %s", qPrintable(problems.join("; ")));
+        }
+        Diagnostics::Log(QString("Self-test hardware setups: saved, exported, %1 board header(s) moved to another location, cleared, imported -> %2 of %3 parts back on headers, %4 missing; load by name, Previous setup, bad file refused, delete. Import said: %5 Screenshot %6")
+                             .arg(moved_keys).arg(assigned_imported).arg(assigned0).arg(missing_imported).arg(imported.toString(), QDir::toNativeSeparators(shot)));
+    }
+
     auto identify_ok = std::make_shared<bool>(false);
     backend->engine()->setRunOnPc(true);                 // live colours in the screenshots
 

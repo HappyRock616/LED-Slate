@@ -62,6 +62,10 @@ On the Devices tab you build a picture of your own case:
 The Lighting tab then shows your case with live colours, and the PC effects follow the real layout, fan by fan.
 A **colour check** and a per-header **R/G swap** fix LEDs that are wired with red and green the other way round.
 
+**Hardware setups** keep the whole case drawing under a name: switch between setups, or **export** one to a file
+and **import** it on another PC. Headers are matched to the new PC's devices by name, and loading a setup always
+keeps the one you had as "Previous setup".
+
 ## Effects on every LED
 
 ![Effects on every LED](docs/images/effects.png)

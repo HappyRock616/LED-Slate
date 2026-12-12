@@ -19,6 +19,11 @@ the OpenRGB device back end, with a new Qt Quick user interface on top (branch `
      LED count of each part.
 
   The layout is saved, drawn live on the Lighting tab, and used as LED positions by the PC effects.
+- **Hardware setups** (Devices tab): the case setup saved by name in `%APPDATA%\LED Slate\hardware\`, and
+  exported to / imported from a `.json` file. Header keys are `<device>|<location>/<zone>`; a saved header that
+  isn't found is matched again to the one found header with the same device name and zone number (another PC, or
+  a USB device on another port). Load and import keep the current setup as "Previous setup". Replaced or deleted
+  setup files go to the Recycle Bin (in the self-test: to `selftest-recycled\` in its throwaway config).
 - **Runs once:** a second launch only shows the running window. Closing the window keeps LED Slate in the tray.
 - **SDK server:** `--server` keeps OpenRGB's SDK server (port 6742) for apps that talk to OpenRGB.
 - **Own settings folder:** `%APPDATA%\LED Slate\LEDSlate.json` plus `profiles\`, not OpenRGB's folder. The first
