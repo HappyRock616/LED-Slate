@@ -14,6 +14,7 @@
 #include <cstring>
 #include "ASRockPolychromeUSBController.h"
 #include "dmiinfo.h"
+#include "LogManager.h"
 #include "ResourceManager.h"
 #include "RGBController.h"
 #include "SettingsManager.h"
@@ -188,6 +189,28 @@ void PolychromeUSBController::SetDeviceInfo()
         device_info.push_back(newdev_info);
     }
 
+    /*-----------------------------------------------------*\
+    | LED Slate: log what the board reported, so a firmware |
+    | change (BIOS update) shows up in the app's log        |
+    \*-----------------------------------------------------*/
+    {
+        std::string table;
+        char        part[8];
+        for(unsigned int i = 0; i < 10; i++)
+        {
+            snprintf(part, sizeof(part), "%s%02X", i ? " " : "", configtable[i]);
+            table += part;
+        }
+        std::string zones_text;
+        for(const PolychromeDeviceInfo& d : device_info)
+        {
+            char z[64];
+            snprintf(z, sizeof(z), "%s%s=%u%s", zones_text.empty() ? "" : ", ", polychrome_USB_zone_names[d.zone_type], d.num_leds, d.rgswap ? " swapRG" : "");
+            zones_text += z;
+        }
+        LOG_WARNING("[ASRock Polychrome USB] Board settings (LED counts x8, RG swap, present): %s; zones: %s", table.c_str(), zones_text.c_str());
+    }
+
     // set rgswap to match our settings
     WriteRGSwap(rgswap_final[0], rgswap_final[1], rgswap_final[2], rgswap_final[3], rgswap_final[4], rgswap_final[5], rgswap_final[6], rgswap_final[7]);
 }
@@ -269,6 +292,31 @@ void PolychromeUSBController::WriteAllZones
 {
     std::vector<unsigned char> combined_leds_rgb = BuildDirectFrame(GetPolychromeDevices(), zones);
     const std::size_t          slots             = combined_leds_rgb.size() / 3;
+
+    /*-----------------------------------------------------*\
+    | LED Slate: LEDSLATE_ASROCK_TRACE=1 logs the first 40  |
+    | different frames as hex (troubleshooting only)        |
+    \*-----------------------------------------------------*/
+    static const bool trace = getenv("LEDSLATE_ASROCK_TRACE") != nullptr;
+    static int        traced = 0;
+    static std::vector<unsigned char> last_traced;
+    if(trace && traced < 40 && combined_leds_rgb != last_traced)
+    {
+        last_traced = combined_leds_rgb;
+        traced++;
+        std::string hex;
+        char        part[4];
+        for(std::size_t i = 0; i < combined_leds_rgb.size(); i++)
+        {
+            snprintf(part, sizeof(part), "%02X", combined_leds_rgb[i]);
+            hex += part;
+            if(i % 3 == 2)
+            {
+                hex += (i / 3 + 1) % 10 == 0 ? " | " : " ";
+            }
+        }
+        LOG_WARNING("[ASRock Polychrome USB] Frame %d (%u slots, bytes per slot as sent): %s", traced, (unsigned int)slots, hex.c_str());
+    }
     SendDirectFrame(combined_leds_rgb, slots);
 }
 
