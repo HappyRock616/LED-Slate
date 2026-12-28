@@ -38,7 +38,12 @@ Rectangle {
             for (var i = 0; i < n; i++) {
                 var u = i / n, k = 1.0, c;
                 if (prev.effect === "static") c = prev.sample(0);
-                else if (prev.effect === "breathing") { k = 0.15 + 0.85 * (0.5 - 0.5 * Math.cos(t * 2.4)); c = prev.sample(t * 0.05); }
+                else if (prev.effect === "breathing") {
+                    // One colour per breath, changing while dark
+                    var br = t / 3 + 0.4, bc = prev.colors && prev.colors.length ? prev.colors : ["#FFFFFF"];
+                    k = 0.5 - 0.5 * Math.cos(2 * Math.PI * br);
+                    c = Qt.color(bc[Math.floor(br) % bc.length]);
+                }
                 else if (prev.effect === "wave") c = prev.sample(u * 0.8 - t * 0.35);
                 else if (prev.effect === "spectrum") c = Qt.hsva((t * 0.15) % 1, 0.95, 1, 1);
                 else if (prev.effect === "chase") {
@@ -53,7 +58,7 @@ Rectangle {
                 else if (prev.effect === "stars") {
                     var s = Math.sin(i * 12.9898 + Math.floor(t * 3 + i) * 78.233) * 43758.5;
                     var v = s - Math.floor(s);
-                    c = v > 0.78 ? Qt.color(prev.colors.length > 1 ? prev.colors[1] : "#FFF8E0") : Qt.darker(prev.sample(0), 6);
+                    c = v > 0.78 ? Qt.color(prev.colors.length > 1 ? prev.colors[1] : "#FFF8E0") : Qt.darker(prev.sample(0), 2);
                 }
                 else c = prev.sample(0);
                 var col = Qt.rgba(c.r * k, c.g * k, c.b * k, 1);

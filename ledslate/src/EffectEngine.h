@@ -90,6 +90,7 @@ public:
     int              LayoutSegmentCount();               // parts placed (a header on 3 parts = 3)
     int              UnusedLedCount();                   // slots past the parts' real LEDs
     int              DarkSlotErrors();                   // unused slots that are lit (should be 0)
+    QString          PaletteReport(bool all_at_once);    // self-test: "" if every lit LED shows a palette colour (and, all_at_once, long headers show them all)
     int              ChaseColourCount();                 // fewest distinct colours on any header with 9+ lit LEDs (self-test)
     static constexpr float CASE_ASPECT = 1.25f;          // case width / height, shared with CaseSetup.qml
 
@@ -150,6 +151,21 @@ public:
     | = SpeedFactor x 30 LEDs/s)                            |
     \*-----------------------------------------------------*/
     static float    SpeedFactor(int speed) { return 0.008f * std::pow(200.0f, (float)std::clamp(speed, 0, 100) / 100.0f); }
+    /*-----------------------------------------------------*\
+    | The other effects have their own scale: seconds for   |
+    | one full loop (a breath, a pass of the wave, the time |
+    | between two twinkles of an LED), from slow at 0 to    |
+    | fast at 100, exponential in between. They used to     |
+    | borrow the chaser's scale, which made them crawl      |
+    \*-----------------------------------------------------*/
+    static float    LoopSeconds(const QString& effect, int speed);
+    /*-----------------------------------------------------*\
+    | Screen colour -> LED colour. Screens darken the lower |
+    | channels of a colour (gamma), LEDs don't, so orange   |
+    | came out yellow and pastels almost white. White and   |
+    | pure colours stay as they are                         |
+    \*-----------------------------------------------------*/
+    static QColor   LedColor(const QColor& screen);
 
 private:
     std::atomic<int>    mode_apply_count { 0 };

@@ -7,7 +7,8 @@ the OpenRGB device back end, with a new Qt Quick user interface on top (branch `
 
 - **Lighting:** effects (static, breathing, wave, spectrum, chaser, starry night), colours and palettes. Effects run
   either on the PC (per-LED) or in the devices' own built-in modes.
-- **Themes:** seasons and US holidays, with an option to follow the calendar.
+- **Themes:** seasons and US holidays, with an option to follow the calendar. Moving themes use the chaser (3-LED blocks of pure colour along each header); the self-test applies every theme and checks its pace and the colours each header gets. Raise `revision` in `LightingThemes.qml` when themes change, so the calendar applies the new version.
+- **Colours:** palette colours are screen colours; `EffectEngine::LedColor` converts them for LEDs (which have no gamma), so orange stays orange and pastels don't turn white.
 - **Profiles:** colour previews for each device, plus edit, rename, replace and delete. Deleted profiles go to the
   Recycle Bin.
 - **Devices, case setup:**

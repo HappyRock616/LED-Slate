@@ -64,8 +64,22 @@ if ($shell.CreateShortcut($desk).TargetPath -ne $exe) { throw "Desktop shortcut 
 Write-Host "Desktop shortcut: $desk"
 
 if (-not $NoStart) {
-    Add-Type -Namespace LS -Name Err -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint m);'
-    [LS.Err]::SetErrorMode(0x8003) | Out-Null          # no Windows error pop-ups for the child
-    $p = Start-Process -FilePath $exe -ArgumentList $launchArgs -WorkingDirectory $dist -PassThru
+    # Let Explorer start it, as at login. Started from here it would inherit this script's
+    # environment: under a packaged (MSIX) app that means a private copy of %APPDATA%, so
+    # LED Slate would run on a second, out-of-date copy of its settings.
+    $start = Join-Path $dist 'Start LED Slate (tray).lnk'
+    $t = $shell.CreateShortcut($start)
+    $t.TargetPath       = $exe
+    $t.Arguments        = $launchArgs
+    $t.WorkingDirectory = $dist
+    $t.IconLocation     = "$exe,0"
+    $t.Save()
+    & "$env:SystemRoot\explorer.exe" "`"$start`""
+    $p = $null
+    for ($i = 0; $i -lt 40 -and -not $p; $i++) {
+        Start-Sleep -Milliseconds 250
+        $p = Get-Process LEDSlate -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Select-Object -First 1
+    }
+    if (-not $p) { throw "LED Slate didn't start from $start" }
     Write-Host "Started LED Slate (pid $($p.Id)), minimized to the tray"
 }

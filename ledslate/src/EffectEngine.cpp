@@ -255,6 +255,36 @@ QColor EffectEngine::Sample(const std::vector<QColor>& pal, float t) const
                             a.blueF()  + (b.blueF()  - a.blueF())  * k);
 }
 
+float EffectEngine::LoopSeconds(const QString& effect, int speed)
+{
+    float slow = 60.0f, fast = 2.0f;                        // wave: one pass over the case
+    if(effect == "breathing")       { slow = 30.0f;  fast = 2.0f; }
+    else if(effect == "stars")      { slow = 40.0f;  fast = 3.0f; }
+    else if(effect == "spectrum")   { slow = 120.0f; fast = 5.0f; }
+    return slow * std::pow(fast / slow, (float)std::clamp(speed, 0, 100) / 100.0f);
+}
+
+QColor EffectEngine::LedColor(const QColor& screen)
+{
+    const float top = std::max({ screen.redF(), screen.greenF(), screen.blueF() });
+    if(top <= 0.0f)
+    {
+        return screen;
+    }
+    // Only the balance between the channels changes; the strongest one keeps its level
+    auto led = [top](float v) { return top * std::pow(v / top, 2.2f); };
+    return QColor::fromRgbF(led(screen.redF()), led(screen.greenF()), led(screen.blueF()));
+}
+
+static std::vector<QColor> LedPalette(std::vector<QColor> pal)
+{
+    for(QColor& c : pal)
+    {
+        c = EffectEngine::LedColor(c);
+    }
+    return pal;
+}
+
 /*---------------------------------------------------------*\
 | Chaser: blocks of 3 LEDs per colour (red red red, green   |
 | green green, white white white, red ...) marching along   |
@@ -264,6 +294,9 @@ QColor EffectEngine::Sample(const std::vector<QColor>& pal, float t) const
 | blends), each block brightest at its leading LED          |
 \*---------------------------------------------------------*/
 static const int CHASE_BLOCK = 3;
+
+// Starry night: how bright the background colour glows between twinkles
+static const float STARS_GLOW = 0.3f;
 
 QColor EffectEngine::ChaseColor(const std::vector<QColor>& pal, float pos, float* k)
 {
@@ -378,6 +411,7 @@ void EffectEngine::ApplyHardwareModes(bool direct_devices, bool builtin_devices)
     const bool  pc     = run_on_pc;
     const float bright = (float)brightness_value * (float)master_value / 10000.0f;
     const bool  rainbow = IsRainbow(pal);
+    pal = LedPalette(pal);
 
     std::lock_guard<std::mutex> lock(devices_mutex);
     for(Device& d : devices)
@@ -580,11 +614,13 @@ void EffectEngine::Run()
             dir = direction_name;
             pal = palette;
         }
+        pal = LedPalette(pal);
 
         if(lights_on && run_on_pc && fx != "static")
         {
             const float t      = std::chrono::duration<float>(frame_start - start).count();
             const float sp     = SpeedFactor(speed_value);
+            const float loops  = t / LoopSeconds(fx, speed_value);
             const float bright = (float)brightness_value * (float)master_value / 10000.0f;
 
             std::lock_guard<std::mutex> lock(devices_mutex);
@@ -633,8 +669,13 @@ void EffectEngine::Run()
 
                     if(fx == "breathing")
                     {
-                        k   = 0.5f - 0.5f * std::cos(2.0f * PI * t * sp * 0.6f);
-                        col = Sample(pal, t * 0.05f);
+                        /*---------------------------------*\
+                        | One palette colour per breath,    |
+                        | changing while the LEDs are dark, |
+                        | so colours never mix              |
+                        \*---------------------------------*/
+                        k   = 0.5f - 0.5f * std::cos(2.0f * PI * Fract(loops));
+                        col = pal[(std::size_t)loops % pal.size()];
                     }
                     else if(fx == "wave")
                     {
@@ -644,11 +685,11 @@ void EffectEngine::Run()
                         else if(dir == "down")  u = y;
                         else if(dir == "diag")  u = (x + y) * 0.5f;
                         else if(dir == "out")   u = std::hypot(x - 0.5f, y - 0.5f) * 1.4f;
-                        col = Sample(pal, u - t * sp * 0.5f);
+                        col = Sample(pal, u - loops);
                     }
                     else if(fx == "spectrum")
                     {
-                        col = QColor::fromHsvF(Fract(t * sp * 0.25f), 1.0f, 1.0f);
+                        col = QColor::fromHsvF(Fract(loops), 1.0f, 1.0f);
                     }
                     else if(fx == "chase")
                     {
@@ -657,13 +698,14 @@ void EffectEngine::Run()
                     }
                     else if(fx == "stars")
                     {
-                        const float v = Fract(d.seed[l] * 7.0f + t * sp * 0.4f + d.seed[l]);
+                        const float glow = STARS_GLOW;
+                        const float v = Fract(d.seed[l] * 8.0f + loops);
                         const float twinkle = v < 0.15f ? std::sin(PI * v / 0.15f) : 0.0f;
                         const QColor base = pal[0];
                         const QColor star = pal.size() > 1 ? pal[1] : QColor(255, 248, 224);
-                        col = QColor::fromRgbF(base.redF()   * 0.08f + (star.redF()   - base.redF()   * 0.08f) * twinkle,
-                                               base.greenF() * 0.08f + (star.greenF() - base.greenF() * 0.08f) * twinkle,
-                                               base.blueF()  * 0.08f + (star.blueF()  - base.blueF()  * 0.08f) * twinkle);
+                        col = QColor::fromRgbF(base.redF()   * glow + (star.redF()   - base.redF()   * glow) * twinkle,
+                                               base.greenF() * glow + (star.greenF() - base.greenF() * glow) * twinkle,
+                                               base.blueF()  * glow + (star.blueF()  - base.blueF()  * glow) * twinkle);
                     }
                     else
                     {
@@ -713,7 +755,8 @@ void EffectEngine::Run()
     }
 }
 
-/*---------------------------------------------------------*\n| Every 5 s: what the engine did and what mode each device  |
+/*---------------------------------------------------------*\
+| Every 5 s: what the engine did and what mode each device  |
 | reports, so a hardware problem shows up in the log        |
 \*---------------------------------------------------------*/
 void EffectEngine::LogStats()
@@ -793,6 +836,23 @@ QStringList EffectEngine::SelfCheckPalettes()
         {
             errors.append(QString("chaser: a %1-LED fan shows %2 colour(s) at once and %3 over time, expected 3").arg(fan).arg(at_once.size()).arg(over_time.size()));
         }
+    }
+
+    /*-----------------------------------------------------*\
+    | Screen -> LED colours: white and pure colours stay,   |
+    | orange loses most of its green                        |
+    \*-----------------------------------------------------*/
+    for(const char* same : { "#ffffff", "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#ff00ff", "#00ffff", "#000000" })
+    {
+        if(LedColor(QColor(same)).name() != same)
+        {
+            errors.append(QString("LED colour: %1 became %2").arg(same, LedColor(QColor(same)).name()));
+        }
+    }
+    const QColor orange = LedColor(QColor("#FF8000"));
+    if(orange.red() != 255 || orange.green() < 45 || orange.green() > 65 || orange.blue() != 0)
+    {
+        errors.append(QString("LED colour: orange #FF8000 became %1, expected about #ff3800").arg(orange.name()));
     }
     return errors;
 }
@@ -1067,6 +1127,74 @@ int EffectEngine::ChaseColourCount()
         }
     }
     return fewest;
+}
+
+/*---------------------------------------------------------*\
+| Self-test: every lit LED must show one of the palette's   |
+| LED colours, unmixed; with all_at_once every header with  |
+| 3 LEDs or more per colour must show all of them           |
+\*---------------------------------------------------------*/
+QString EffectEngine::PaletteReport(bool all_at_once)
+{
+    std::vector<QColor> pal;
+    {
+        std::lock_guard<std::mutex> lock(params_mutex);
+        pal = LedPalette(palette);
+    }
+    std::lock_guard<std::mutex> lock(devices_mutex);
+    int checked = 0;
+    for(const Device& d : devices)
+    {
+        RGBController* c = d.controller;
+        if(d.direct_mode < 0 || !d.engaged)
+        {
+            continue;
+        }
+        for(unsigned int z = 0; z < c->GetZoneCount(); z++)
+        {
+            const unsigned int start = c->GetZoneStartIndex(z);
+            QSet<int>    seen;
+            unsigned int real = 0;
+            for(unsigned int i = start; i < start + c->GetZoneLEDsCount(z) && i < d.used.size(); i++)
+            {
+                if(!d.used[i])
+                {
+                    continue;
+                }
+                real++;
+                const RGBColor col = Out(d, i, c->GetColor(i));     // undo a red/green swap
+                const float r = RGBGetRValue(col), g = RGBGetGValue(col), b = RGBGetBValue(col);
+                const float m = std::max({ r, g, b });
+                if(m < 40.0f)
+                {
+                    continue;                                       // too dark to judge
+                }
+                int   best = -1;
+                float dist = 0.06f;
+                for(std::size_t p = 0; p < pal.size(); p++)
+                {
+                    const float pm = std::max({ pal[p].redF(), pal[p].greenF(), pal[p].blueF() });
+                    const float e  = std::max({ std::fabs(r / m - pal[p].redF() / pm), std::fabs(g / m - pal[p].greenF() / pm), std::fabs(b / m - pal[p].blueF() / pm) });
+                    if(e < dist)
+                    {
+                        dist = e;
+                        best = (int)p;
+                    }
+                }
+                if(best < 0)
+                {
+                    return QString("%1 LED %2 shows %3,%4,%5, not a theme colour").arg(QString::fromStdString(c->GetName())).arg(i).arg(r).arg(g).arg(b);
+                }
+                seen.insert(best);
+                checked++;
+            }
+            if(all_at_once && real >= 3 * pal.size() && seen.size() != (int)pal.size())
+            {
+                return QString("%1 zone %2 (%3 LEDs) shows %4 of %5 colours").arg(QString::fromStdString(c->GetName())).arg(z).arg(real).arg(seen.size()).arg(pal.size());
+            }
+        }
+    }
+    return checked > 0 || !all_at_once ? QString() : QString("no lit LEDs to check");
 }
 
 int EffectEngine::LayoutSegmentCount()

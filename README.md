@@ -22,12 +22,12 @@ Every theme comes with its own colours, effect, speed and brightness, tuned to l
 
 | Seasons | Holidays |
 |---|---|
-| **Winter**: snow twinkling on deep blue | **New Year's**: gold with champagne sparkles |
+| **Winter**: deep blue, ice and snow drifting by | **New Year's**: gold with champagne sparkles |
 | **Spring**: fresh greens and blossom pastels | **Valentine's Day**: slow red and pink heartbeat |
 | **Summer**: sun, sand and sea | **St. Patrick's Day**: shamrock greens with a little gold |
 | **Fall**: falling leaves in orange, rust and gold | **Easter**: painted-egg pastels |
 | | **Memorial, Labor & Veterans Day**: calm red, white and blue |
-| | **Independence Day**: red, white and blue fireworks |
+| | **Independence Day**: red, white and blue on the march |
 | | **Halloween**: pumpkin, potion and slime |
 | | **Thanksgiving**: warm harvest glow |
 | | **Christmas**: red, green and white running lights |

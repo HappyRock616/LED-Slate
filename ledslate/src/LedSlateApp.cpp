@@ -572,6 +572,74 @@ void LedSlateApp::RunSelfTest()
     {
         qWarning("Self-test %s", qPrintable(e));
     }
+    /*-----------------------------------------------------*\
+    | Themes: every one must move at a sensible pace and    |
+    | keep its colours apart on real LEDs, also when dimmed |
+    \*-----------------------------------------------------*/
+    auto theme_list = std::make_shared<QVariantList>();
+    if(themes)
+    {
+        for(const char* group : { "seasons", "holidays" })
+        {
+            QVariant v = themes->property(group);
+            if(v.canConvert<QJSValue>())
+            {
+                v = v.value<QJSValue>().toVariant();
+            }
+            *theme_list += v.toList();
+        }
+    }
+    if(theme_list->size() != 13)
+    {
+        qWarning("Self-test themes: %d found, expected 13", (int)theme_list->size());
+    }
+    for(const QVariant& v : *theme_list)
+    {
+        const QVariantMap th    = v.toMap();
+        const QString     id    = th.value("id").toString();
+        const QString     fx    = th.value("effect").toString();
+        const int         speed = th.value("speed").toInt();
+        QString           pace;
+        bool              good  = false;
+        if(fx == "chase")
+        {
+            const float rate = EffectEngine::SpeedFactor(speed) * 30.0f;
+            pace = QString("%1 LEDs/s").arg(rate, 0, 'f', 1);
+            good = rate >= 1.4f && rate <= 3.6f;                    // Christmas is 2.0
+        }
+        else if(fx == "breathing" || fx == "stars")
+        {
+            const float loop = EffectEngine::LoopSeconds(fx, speed);
+            pace = QString("%1 s per loop").arg(loop, 0, 'f', 1);
+            good = loop >= 4.0f && loop <= 12.0f;
+        }
+        QStringList         sent;
+        std::vector<QColor> dim;
+        for(const QVariant& cv : th.value("colors").toList())
+        {
+            const QColor led = EffectEngine::LedColor(QColor(cv.toString()));
+            const float  k   = 0.09f * th.value("brightness").toInt() / 100.0f;     // master brightness 9 %
+            dim.push_back(QColor((int)std::lround(led.red() * k), (int)std::lround(led.green() * k), (int)std::lround(led.blue() * k)));
+            sent << led.name();
+        }
+        for(std::size_t a = 0; a < dim.size(); a++)
+        {
+            for(std::size_t b = a + 1; b < dim.size(); b++)
+            {
+                const int diff = std::max({ std::abs(dim[a].red() - dim[b].red()), std::abs(dim[a].green() - dim[b].green()), std::abs(dim[a].blue() - dim[b].blue()) });
+                if(diff < 4)
+                {
+                    qWarning("Self-test theme %s: colours %d and %d look the same on dimmed LEDs", qPrintable(id), (int)a + 1, (int)b + 1);
+                }
+            }
+        }
+        if(!good)
+        {
+            qWarning("Self-test theme %s: effect '%s' at speed %d (%s) is outside the tested pace", qPrintable(id), qPrintable(fx), speed, qPrintable(pace));
+        }
+        Diagnostics::Log(QString("Self-test theme %1: %2, %3, LED colours %4").arg(id, fx, pace, sent.join(" ")));
+    }
+
     const QString asrock = CheckAsrockFrame();
     if(!asrock.isEmpty())
     {
@@ -978,6 +1046,8 @@ void LedSlateApp::RunSelfTest()
                                  .arg(loop_slowest, 0, 'f', 0).arg(cycle(40), 0, 'f', 1)
                                  .arg(cycle(50), 0, 'f', 1).arg(loop_fastest, 0, 'f', 2).arg(unused));
 
+            auto engine_phase = [=]()
+            {
             const int     before  = fx->ModeApplyCount();
             Diagnostics::Log("Self-test engine phase: PC effect (chase) for 6 s");
             fx->setColors(QVariantList{ "#FF0000", "#00C850", "#FFFFFF" });
@@ -1126,6 +1196,47 @@ void LedSlateApp::RunSelfTest()
                     drag->start();
                 });
             });
+            };
+
+            /*---------------------------------------------*\
+            | Apply every theme the way the Themes screen   |
+            | does and look at what the LEDs really get     |
+            \*---------------------------------------------*/
+            Diagnostics::Log(QString("Self-test engine phase: all %1 themes").arg(theme_list->size()));
+            fx->setRunOnPc(true);
+            fx->setMaster(100);
+            auto   at    = std::make_shared<int>(-1);
+            auto   right = std::make_shared<int>(0);
+            QTimer* walk = new QTimer(this);
+            walk->setInterval(900);
+            connect(walk, &QTimer::timeout, this, [=]()
+            {
+                if(*at >= 0)
+                {
+                    const QVariantMap th      = theme_list->at(*at).toMap();
+                    const QString     effect  = th.value("effect").toString();
+                    const QString     problem = effect == "stars" ? QString() : fx->PaletteReport(effect == "chase");
+                    if(!problem.isEmpty() || fx->effect() != effect)
+                    {
+                        qWarning("Self-test theme %s on the LEDs: %s", qPrintable(th.value("id").toString()), qPrintable(problem.isEmpty() ? QString("effect not applied") : problem));
+                    }
+                    else
+                    {
+                        (*right)++;
+                    }
+                }
+                (*at)++;
+                if(*at >= theme_list->size())
+                {
+                    walk->stop();
+                    walk->deleteLater();
+                    Diagnostics::Log(QString("Self-test themes on the LEDs: %1 of %2 right").arg(*right).arg(theme_list->size()));
+                    engine_phase();
+                    return;
+                }
+                QMetaObject::invokeMethod(themes, "apply", Q_ARG(QVariant, theme_list->at(*at).toMap().value("id")), Q_ARG(QVariant, false));
+            });
+            walk->start();
             return;
         }
         const Step& s = steps[*index];

@@ -7,34 +7,40 @@ import LedSlate
 QtObject {
     id: lt
 
+    // Goes up when the themes below change, so the calendar's theme is applied again after an update
+    readonly property int revision: 2
+
+    // Moving themes use the chaser: pure colours in blocks of 3 LEDs that march along every header,
+    // so each fan shows the whole palette. ("wave" stretches one blend over the whole case: a fan only
+    // sees a sliver of it, as one mixed colour.) Speed 40 = 2 LEDs a second.
     readonly property var seasons: [
-        { id: "winter", name: "Winter", when: "Dec 21 – Mar 19", effect: "stars",     speed: 30, brightness: 85, direction: "right",
-          colors: ["#1E5BFF", "#FFFFFF"], note: "Snow twinkling on deep blue" },
-        { id: "spring", name: "Spring", when: "Mar 20 – Jun 20", effect: "wave",      speed: 30, brightness: 90, direction: "right",
-          colors: ["#7ED957", "#FF9EC7", "#FFE066", "#B39DFF"], note: "Fresh greens and blossom pastels" },
-        { id: "summer", name: "Summer", when: "Jun 21 – Sep 21", effect: "wave",      speed: 50, brightness: 95, direction: "right",
+        { id: "winter", name: "Winter", when: "Dec 21 – Mar 19", effect: "chase",     speed: 38, brightness: 90, direction: "right",
+          colors: ["#1E5BFF", "#6FD3FF", "#FFFFFF"], note: "Deep blue, ice and snow drifting by" },
+        { id: "spring", name: "Spring", when: "Mar 20 – Jun 20", effect: "chase",     speed: 40, brightness: 90, direction: "right",
+          colors: ["#6FDB3F", "#FF85B8", "#FFE04A", "#9F7DFF"], note: "Fresh greens and blossom pastels" },
+        { id: "summer", name: "Summer", when: "Jun 21 – Sep 21", effect: "chase",     speed: 42, brightness: 95, direction: "right",
           colors: ["#FF8A1F", "#FFD84D", "#19D3C5", "#FF5E7E"], note: "Sun, sand and sea" },
-        { id: "fall",   name: "Fall",   when: "Sep 22 – Dec 20", effect: "wave",      speed: 35, brightness: 90, direction: "right",
-          colors: ["#FF6A00", "#C2410C", "#FFB000", "#E25822"], note: "Falling leaves in orange, rust and gold" }
+        { id: "fall",   name: "Fall",   when: "Sep 22 – Dec 20", effect: "chase",     speed: 38, brightness: 90, direction: "right",
+          colors: ["#FF8000", "#D42A00", "#FFC800"], note: "Falling leaves in orange, rust and gold" }
     ]
 
     readonly property var holidays: [
         { id: "newyear",      name: "New Year's",        when: "Dec 30 – Jan 2",          effect: "stars",     speed: 65, brightness: 100, direction: "right",
-          colors: ["#C9A227", "#FFFFFF"], note: "Gold with champagne sparkles" },
-        { id: "valentines",   name: "Valentine's Day",   when: "Feb 10 – 14",             effect: "breathing", speed: 30, brightness: 90,  direction: "right",
-          colors: ["#FF1F5A", "#FF7AA8"], note: "Slow red and pink heartbeat" },
-        { id: "stpatricks",   name: "St. Patrick's Day", when: "Mar 14 – 17",             effect: "wave",      speed: 35, brightness: 90,  direction: "right",
-          colors: ["#00A651", "#7CFC00", "#FFD700"], note: "Shamrock greens with a little gold" },
-        { id: "easter",       name: "Easter",            when: "Easter week",             effect: "wave",      speed: 25, brightness: 85,  direction: "right",
-          colors: ["#FFB3D9", "#B3E5FF", "#FFF2A8", "#C8B3FF", "#B8F5C8"], note: "Painted-egg pastels" },
-        { id: "patriotic",    name: "Memorial, Labor & Veterans Day", when: "Holiday weekends", effect: "wave", speed: 20, brightness: 90, direction: "right",
-          colors: ["#FF2A2A", "#FFFFFF", "#1F3BFF"], note: "Calm red, white and blue" },
-        { id: "independence", name: "Independence Day",  when: "Jul 1 – 4",               effect: "chase",     speed: 65, brightness: 100, direction: "right",
-          colors: ["#FF2A2A", "#FFFFFF", "#1F3BFF"], note: "Red, white and blue fireworks" },
-        { id: "halloween",    name: "Halloween",         when: "Oct 24 – 31",             effect: "chase",     speed: 45, brightness: 95,  direction: "right",
-          colors: ["#FF6A00", "#8A2BE2", "#39FF14"], note: "Pumpkin, potion and slime" },
-        { id: "thanksgiving", name: "Thanksgiving",      when: "Thanksgiving week",       effect: "breathing", speed: 20, brightness: 85,  direction: "right",
-          colors: ["#E25822", "#FFC04D", "#B5651D"], note: "Warm harvest glow" },
+          colors: ["#FFC21A", "#FFFFFF"], note: "Gold with champagne sparkles" },
+        { id: "valentines",   name: "Valentine's Day",   when: "Feb 10 – 14",             effect: "breathing", speed: 60, brightness: 90,  direction: "right",
+          colors: ["#FF1030", "#FF7AA8"], note: "Slow red and pink heartbeat" },
+        { id: "stpatricks",   name: "St. Patrick's Day", when: "Mar 14 – 17",             effect: "chase",     speed: 40, brightness: 90,  direction: "right",
+          colors: ["#00B84A", "#A6FF1A", "#FFC400"], note: "Shamrock greens with a little gold" },
+        { id: "easter",       name: "Easter",            when: "Easter week",             effect: "chase",     speed: 38, brightness: 85,  direction: "right",
+          colors: ["#FF8CC6", "#7CCBFF", "#FFE873", "#A98BFF", "#86F0A0"], note: "Painted-egg pastels" },
+        { id: "patriotic",    name: "Memorial, Labor & Veterans Day", when: "Holiday weekends", effect: "chase", speed: 36, brightness: 90, direction: "right",
+          colors: ["#FF0000", "#FFFFFF", "#1F3BFF"], note: "Calm red, white and blue" },
+        { id: "independence", name: "Independence Day",  when: "Jul 1 – 4",               effect: "chase",     speed: 50, brightness: 100, direction: "right",
+          colors: ["#FF0000", "#FFFFFF", "#1F3BFF"], note: "Red, white and blue on the march" },
+        { id: "halloween",    name: "Halloween",         when: "Oct 24 – 31",             effect: "chase",     speed: 42, brightness: 95,  direction: "right",
+          colors: ["#FF7A00", "#8A2BE2", "#39FF14"], note: "Pumpkin, potion and slime" },
+        { id: "thanksgiving", name: "Thanksgiving",      when: "Thanksgiving week",       effect: "breathing", speed: 45, brightness: 85,  direction: "right",
+          colors: ["#E8501E", "#FFC04D", "#D98A1E"], note: "Warm harvest glow" },
         { id: "christmas",    name: "Christmas",         when: "Dec 1 – 26",              effect: "chase",     speed: 40, brightness: 95,  direction: "right",
           colors: ["#FF0000", "#00C850", "#FFFFFF"], note: "Red, green and white running lights" }
     ]
@@ -118,18 +124,19 @@ QtObject {
     }
 
     // Set the engine to a theme and remember it
-    function apply(id) {
+    function apply(id, keepBrightness) {
         var th = byId(id);
         if (!th) return;
         var eng = Backend.engine;
+        var bright = keepBrightness === true ? eng.brightness : th.brightness;
         eng.colors = th.colors;
         eng.speed = th.speed;
-        eng.brightness = th.brightness;
+        eng.brightness = bright;
         eng.direction = th.direction;
         eng.effect = th.effect;
         Backend.setSetting("colors", th.colors);
         Backend.setSetting("speed", th.speed);
-        Backend.setSetting("brightness", th.brightness);
+        Backend.setSetting("brightness", bright);
         Backend.setSetting("direction", th.direction);
         Backend.setSetting("effect", th.effect);
         Backend.setSetting("activeTheme", id);
@@ -138,7 +145,12 @@ QtObject {
 
     property string activeTheme: Backend.setting("activeTheme", "")
     property bool followCalendar: Backend.setting("followCalendar", false)
+    // Reading the saved value at start-up also counts as a change; applying the theme then would
+    // wipe the speed and brightness the user set. checkCalendar handles start-up
+    property bool ready: false
+    Component.onCompleted: ready = true
     onFollowCalendarChanged: {
+        if (!ready) return;
         Backend.setSetting("followCalendar", followCalendar);
         if (followCalendar) {                       // switching it on applies today's pick at once
             today = themeFor(new Date());
@@ -153,6 +165,13 @@ QtObject {
     function checkCalendar() {
         today = themeFor(new Date());
         if (!followCalendar) return;
+        // After an update that changed the themes, refresh the one that is on (the user's brightness stays)
+        if (Backend.setting("themeRevision", 1) !== revision) {
+            apply(today, Backend.setting("calendarApplied", "") === today);
+            Backend.setSetting("calendarApplied", today);
+            Backend.setSetting("themeRevision", revision);
+            return;
+        }
         if (Backend.setting("calendarApplied", "") !== today) {
             apply(today);
             Backend.setSetting("calendarApplied", today);
