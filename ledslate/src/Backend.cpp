@@ -55,6 +55,8 @@ void Backend::Start()
 {
     ResourceManager::get()->RegisterResourceManagerCallback(&Backend::ResourceManagerCallback, this);
 
+    UseNewInstallDefaults();
+
     /*-----------------------------------------------------*\
     | Restore the last look                                 |
     \*-----------------------------------------------------*/
@@ -71,6 +73,30 @@ void Backend::Start()
     }
 
     OnDeviceListUpdated();
+}
+
+/*---------------------------------------------------------*\
+| A new install follows the calendar themes, run from this  |
+| PC, until the user picks something else. The choice is    |
+| saved right away, and only when LED Slate has no settings |
+| at all yet: an update never changes the look someone      |
+| already has                                               |
+\*---------------------------------------------------------*/
+void Backend::UseNewInstallDefaults()
+{
+    SettingsManager* sm = ResourceManager::get()->GetSettingsManager();
+    if(!sm)
+    {
+        return;
+    }
+    nlohmann::json saved = sm->GetSettings(SETTINGS_KEY);
+    if(!saved.empty())
+    {
+        return;
+    }
+    setSetting("followCalendar", true);
+    setSetting("runOnPc", true);
+    Diagnostics::Log("New install: following the calendar themes, run from this PC");
 }
 
 /*---------------------------------------------------------*\

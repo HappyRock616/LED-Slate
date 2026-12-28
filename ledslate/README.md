@@ -7,7 +7,7 @@ the OpenRGB device back end, with a new Qt Quick user interface on top (branch `
 
 - **Lighting:** effects (static, breathing, wave, spectrum, chaser, starry night), colours and palettes. Effects run
   either on the PC (per-LED) or in the devices' own built-in modes.
-- **Themes:** seasons and US holidays, with an option to follow the calendar. Moving themes use the chaser (3-LED blocks of pure colour along each header); the self-test applies every theme and checks its pace and the colours each header gets. Raise `revision` in `LightingThemes.qml` when themes change, so the calendar applies the new version.
+- **Themes:** seasons and US holidays, and a calendar that picks one. A new install follows it and runs the lights from the PC (`UseNewInstallDefaults` in `Backend.cpp`); an update never changes a look that's already set. Moving themes use the chaser (3-LED blocks of pure colour along each header); the self-test applies every theme and checks its pace and the colours each header gets. Raise `revision` in `LightingThemes.qml` when themes change, so the calendar applies the new version.
 - **Colours:** palette colours are screen colours; `EffectEngine::LedColor` converts them for LEDs (which have no gamma), so orange stays orange and pastels don't turn white.
 - **Profiles:** colour previews for each device, plus edit, rename, replace and delete. Deleted profiles go to the
   Recycle Bin.
@@ -41,7 +41,7 @@ Needs MSVC 2022 Build Tools, Qt 6.8.3 (msvc2022_64) and jom. Set their paths in 
 | Script | What it does |
 | --- | --- |
 | `ledslate\scripts\build-ledslate.bat` | qmake + jom + windeployqt, then a dependency check (fails on any missing DLL) |
-| `ledslate\scripts\selftest.ps1` | Runs the app invisibly with OpenRGB's fake debug devices: calendar, identify colours, drag and drop, case layout, effect engine, a fast slider drag, and the first-start copy of OpenRGB settings (in a sandbox `%APPDATA%`). Saves screenshots. Exit code 0 means it passed |
+| `ledslate\scripts\selftest.ps1` | Runs the app invisibly with OpenRGB's fake debug devices: calendar, identify colours, drag and drop, case layout, effect engine, a fast slider drag, the look a new or older install starts with, and the first-start copy of OpenRGB settings (in a sandbox `%APPDATA%`). Saves screenshots. Exit code 0 means it passed |
 | `ledslate\scripts\run-ledslate.ps1` | Runs the build on real hardware and prints the log |
 | `ledslate\scripts\install-ledslate.ps1` | Copies the build to `dist\LEDSlate`, adds Startup and desktop shortcuts, and starts it |
 | `ledslate\scripts\handover-from-openrgb.ps1` | Stops OpenRGB starting at login (`-Undo` reverses it) |

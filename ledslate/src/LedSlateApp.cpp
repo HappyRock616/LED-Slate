@@ -186,6 +186,32 @@ void LedSlateApp::Start(bool minimized)
     window = qobject_cast<QQuickWindow*>(engine->rootObjects().first());
     Diagnostics::Log("QML user interface loaded");
 
+    /*-----------------------------------------------------*\
+    | Start-only self-test: note the look the app started   |
+    | with in the given file, then quit. selftest.ps1 uses  |
+    | it to check new, older and calendar installs          |
+    \*-----------------------------------------------------*/
+    const QString start_state = qEnvironmentVariable("LEDSLATE_SELFTEST_START");
+    if(selftest && !start_state.isEmpty())
+    {
+        QTimer::singleShot(500, this, [this, start_state]()
+        {
+            EffectEngine* fx     = backend->engine();
+            QObject*      themes = engine->singletonInstance<QObject*>("LedSlate", "LightingThemes");
+            const QString line   = QString("calendar=%1 pc=%2 theme=%3 today=%4 effect=%5 speed=%6 brightness=%7")
+                                       .arg(themes && themes->property("followCalendar").toBool() ? 1 : 0)
+                                       .arg(fx->runOnPc() ? 1 : 0)
+                                       .arg(themes ? themes->property("activeTheme").toString() : QString("?"))
+                                       .arg(themes ? themes->property("today").toString() : QString("?"))
+                                       .arg(fx->effect()).arg(fx->speed()).arg(fx->brightness());
+            Diagnostics::Log("Self-test start state: " + line);
+            QFile out(start_state);
+            const bool ok = out.open(QIODevice::WriteOnly) && out.write(line.toUtf8()) > 0;
+            QApplication::exit(ok ? 0 : 1);
+        });
+        return;
+    }
+
     if(selftest)
     {
         RunSelfTest();

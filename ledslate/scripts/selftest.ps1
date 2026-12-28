@@ -36,6 +36,38 @@ $oldHash = (Get-ChildItem $oldDir -Recurse -File | Get-FileHash | ForEach-Object
 
 $realAppData  = $env:APPDATA
 $env:APPDATA  = $sandbox
+
+# Start-look test: short starts, each with its own throwaway config, and what the app came up with.
+#  - new install: no settings yet, must follow the calendar from this PC
+#  - calendar install: the new install again with the user's own brightness, which must stay
+#  - older install: a look picked by hand before this default existed, which must stay
+$looks = Join-Path $sandbox 'start-look'
+function Get-StartLook([string]$name, [string]$settings) {
+    $dir = Join-Path $looks $name
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    if ($settings) { [IO.File]::WriteAllText((Join-Path $dir 'LEDSlate.json'), $settings, $utf8) }
+    $state = Join-Path $looks "$name.txt"
+    $env:LEDSLATE_SELFTEST_START = $state
+    $q = Start-Process -FilePath $exe -WorkingDirectory $release -PassThru -WindowStyle Hidden `
+           -ArgumentList '--gui', '--nodetect', '--noautoconnect', '--config', "`"$dir`""
+    $env:LEDSLATE_SELFTEST_START = $null
+    if (-not $q.WaitForExit(30000)) { Stop-Process -Id $q.Id -Force; return 'did not finish within 30 s' }
+    if (Test-Path $state) { return [IO.File]::ReadAllText($state) }
+    return "no result, exit code $($q.ExitCode)"
+}
+$lookProblems = @()
+$new = Get-StartLook 'new' ''
+if ($new -notmatch '^calendar=1 pc=1 theme=(\w+) today=\1 ') { $lookProblems += "new install: $new" }
+$newJson = Join-Path $looks 'new\LEDSlate.json'
+$kept = 'not run'
+if (Test-Path $newJson) {
+    $own  = [IO.File]::ReadAllText($newJson) -replace '("brightness"\s*:\s*)\d+', '${1}61'
+    $kept = Get-StartLook 'calendar' $own
+}
+if ($kept -ne ($new -replace 'brightness=\d+', 'brightness=61')) { $lookProblems += "calendar install: $kept" }
+$old = Get-StartLook 'older' '{ "LEDSlate": { "effect": "spectrum", "speed": 33, "brightness": 44 } }'
+if ($old -notmatch '^calendar=0 pc=0 theme= .*effect=spectrum speed=33 brightness=44$') { $lookProblems += "older install: $old" }
+
 $started = Get-Date
 $p = Start-Process -FilePath $exe -WorkingDirectory $release -PassThru -WindowStyle Hidden `
        -ArgumentList '--gui', '--nodetect', '--noautoconnect', '--config', "`"$config`""
@@ -61,6 +93,9 @@ $nowHash = (Get-ChildItem $oldDir -Recurse -File | Get-FileHash | ForEach-Object
 if ($nowHash -ne $oldHash) { $problems += 'the OpenRGB folder was changed' }
 if ($problems.Count -eq 0) { Write-Output "Settings folder: OK (OpenRGB settings and profile copied to its own folder, OpenRGB folder unchanged; sandbox $sandbox)" }
 else { Write-Output ("Settings folder: FAIL - " + ($problems -join '; ') + " (sandbox $sandbox)") }
+
+if ($lookProblems.Count -eq 0) { Write-Output "Start look: OK (new install: $new; own brightness and older installs' looks kept)" }
+else { Write-Output ('Start look: FAIL - ' + ($lookProblems -join '; ')) }
 
 $logs = Join-Path $release 'logs'
 if (-not (Test-Path $logs)) { New-Item -ItemType Directory -Force -Path $logs | Out-Null }

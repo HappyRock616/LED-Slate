@@ -39,7 +39,8 @@ tab afterwards.
 
 ![Follows the calendar](docs/images/calendar.png)
 
-Turn on **Follow the calendar** on the Themes tab once:
+**Follow the calendar** is on from the first start, so a new install lights up in today's theme. Switch it off on
+the Themes tab any time.
 
 - **Holidays win over seasons** while they're on, then the season comes back by itself.
 - **It switches at start-up and the moment the date changes**, so a PC left on overnight wakes up in the new theme.

@@ -87,6 +87,7 @@ private slots:
 
 private:
     static void         ResourceManagerCallback(void* arg, unsigned int reason);
+    void                UseNewInstallDefaults();
 
     DeviceModel         device_model;
     EffectEngine        effect_engine;
